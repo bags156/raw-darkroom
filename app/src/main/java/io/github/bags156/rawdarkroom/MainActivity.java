@@ -13,13 +13,11 @@ import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
 import android.graphics.Insets;
 import android.graphics.Matrix;
-import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Size;
@@ -43,7 +41,6 @@ import io.github.bags156.rawdarkroom.core.Params;
 import io.github.bags156.rawdarkroom.core.Pipeline;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,14 +63,6 @@ public class MainActivity extends Activity {
     private static final int PREVIEW_SIZE = 1600;
     private static final int JPEG_QUALITY = 95;
     private static final String OUTPUT_FOLDER = "RawDarkroom";
-
-    private static final String[] EXIF_TAGS = {
-        "DateTime", "DateTimeOriginal", "DateTimeDigitized", "OffsetTime", "OffsetTimeOriginal",
-        "Make", "Model", "LensModel", "FNumber", "ExposureTime", "ISOSpeedRatings",
-        "PhotographicSensitivity", "FocalLength", "FocalLengthIn35mmFilm",
-        "GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef",
-        "GPSAltitude", "GPSAltitudeRef", "GPSTimeStamp", "GPSDateStamp",
-    };
 
     /** One opened photo and its edit. */
     private static final class Photo {
@@ -824,7 +813,7 @@ public class MainActivity extends Activity {
                     throw new IOException("could not write the JPEG");
                 }
             }
-            copyExif(resolver, photo.uri, target);
+            Media.copyExif(resolver, photo.uri, target);
             ContentValues done = new ContentValues();
             done.put(MediaStore.Images.Media.IS_PENDING, 0);
             resolver.update(target, done, null, null);
@@ -833,33 +822,6 @@ public class MainActivity extends Activity {
             if (!ok) {
                 resolver.delete(target, null, null);
             }
-        }
-    }
-
-    /**
-     * Carries capture details (time, camera, exposure, location) over to the export. Best effort:
-     * a photo without readable metadata still saves.
-     */
-    private static void copyExif(ContentResolver resolver, Uri from, Uri to) {
-        try (InputStream in = resolver.openInputStream(from);
-                ParcelFileDescriptor pfd = resolver.openFileDescriptor(to, "rw")) {
-            if (in == null || pfd == null) {
-                return;
-            }
-            ExifInterface source = new ExifInterface(in);
-            ExifInterface target = new ExifInterface(pfd.getFileDescriptor());
-            for (String tag : EXIF_TAGS) {
-                String value = source.getAttribute(tag);
-                if (value != null) {
-                    target.setAttribute(tag, value);
-                }
-            }
-            // The pixels are already upright, so the export must not carry a rotation flag.
-            target.setAttribute("Orientation", "1");
-            target.setAttribute("Software", "Raw Darkroom");
-            target.saveAttributes();
-        } catch (IOException | RuntimeException ignored) {
-            // Metadata is optional.
         }
     }
 }

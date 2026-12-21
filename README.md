@@ -1,27 +1,76 @@
 # Raw Darkroom
 
-A small Android photo developer for the OnePlus 15. Pick photos (ideally RAW/DNG shot in the
-stock camera's Master Mode) or share them from your gallery, and the app develops each one on
-the phone with a natural, film-style look and saves a JPEG. No sliders required.
+An Android photo app for the OnePlus 15, built to bring back the colour of the Hasselblad-era
+OnePlus phones.
 
-No account, no cloud, no analytics, no permissions at all, including no Internet permission.
-Photos never leave the phone.
+- **Natural Colour, automatically.** Turn it on and every photo you take with the stock camera
+  gets a Natural Colour copy a few seconds later: accurate hues, restrained saturation,
+  believable skin, quieter greens, deep skies, highlights that fade to white. You keep the stock
+  camera's lenses, night mode, shortcuts and multi-frame detail; only the colour is re-rendered.
+- **The RAW darkroom.** Develop RAW (DNG) files from Master Mode, or any photo, with automatic
+  exposure, regional shadows and highlights, and a film-style look.
+
+No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: first version. The colour pipeline and auto-tuning are unit-tested and were checked on
-sample photos on a desktop JVM. The app itself has not yet been run on a phone.** See "Known
-limits" before relying on it.
+**Status: v0.2. The colour maths are unit-tested and were checked on sample photos on a desktop
+JVM; the app compiles and builds in CI. Automatic conversion has not yet been run on a phone.**
+See "Known limits".
 
-This is an independent project. The look is a hand-tuned interpretation of natural colour with a
-film-like highlight roll-off. It is not measured from, derived from, or affiliated with
-Hasselblad's or OnePlus's processing.
+This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
+the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
+or OnePlus's processing.
 
-## What it does
+## Natural Colour
 
-The app is built to do the work for you:
+1. Open the app and switch on **Convert new photos**. Android asks for access to your photos:
+   choose **Allow all** (the app has to see new photos from the camera). It then asks to let the
+   app run in the background: allow it, or Android may hold conversions back for hours.
+2. Take photos with the stock camera as usual. A few seconds after each one, a copy named
+   `<original>_NC.jpg` appears in `Pictures/RawDarkroom`, sorted next to the original in your
+   gallery. Capture time, camera details and location are copied across. Originals are never
+   changed.
+3. The home screen shows your latest photo **before and after**: drag the divider. Tap
+   **Full screen** or a recent photo for a larger view, then open it in Photos or share it.
+
+- **Strength** (home screen) sets how strong the look is for new conversions. Dragging it previews
+  the change on your latest photo.
+- **Convert photos you already have** converts photos you pick, with or without automatic mode.
+- Only photos taken *after* you switch it on are converted, and only from the camera folder
+  (`DCIM/Camera`), JPEG or HEIF. Screenshots and downloads are left alone.
+- If photos arrive late on ColorOS, also turn on **Auto launch** and **Allow background
+  activity** for Raw Darkroom in its app settings (there is a link on the home screen).
+
+How it works: the job never runs on a schedule. Android wakes it when the photo library changes;
+it waits until the camera has finished writing the photo (8 seconds without changes), converts
+it, and goes back to sleep. There is no notification and no always-running service.
+
+What the look does, all in a perceptual colour space (Oklab) and baked into a 3D lookup table:
+
+| | |
+|---|---|
+| Reds | slightly calmer, a touch less crimson |
+| Skin and orange | hues gathered gently together, a little lighter |
+| Yellows | slightly golden, a little calmer |
+| Greens | noticeably quieter, nudged towards olive, a little deeper |
+| Cyans | calmer, nudged towards blue |
+| Blues | deeper skies |
+| Purples, magentas | calmer |
+| Any very vivid colour | compressed softly instead of left neon |
+| Tone | a gentle film S-curve; colour fades in the brightest and darkest tones |
+| Neutrals | unchanged apart from a very slight mid-tone warmth |
+
+Display P3 photos are processed in Display P3, so their wide colours are kept, and Ultra HDR
+photos keep their HDR gain map.
+
+## The RAW darkroom
+
+Open it from the home screen, or share photos to **Raw Darkroom editor** from your gallery.
+
+The darkroom does the work for you:
 
 1. **Give it photos.** Tap **Open**, or pick photos in your gallery and **Share** them to Raw
-   Darkroom. DNG, JPEG, HEIF, PNG and WebP all work.
+   Darkroom editor. DNG, JPEG, HEIF, PNG and WebP all work.
 2. **It develops each one automatically.** It measures the photo, then sets exposure, regional
    shadow and highlight balance, contrast and white balance, and applies the look.
 3. **It saves them.** With "Save automatically" ticked (the default), full-resolution JPEGs
@@ -66,6 +115,22 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 
 ## Known limits
 
+Natural Colour:
+
+- **Tuned by eye, not measured.** Matched photo pairs from a OnePlus 12 or 13 (the same scenes
+  shot on both phones) would let the profile be fitted to the real thing. The parameters to fit
+  are the hue bands at the top of `core/NaturalColour.java`.
+- **It re-renders colour only.** Exposure, dynamic range and detail stay exactly as the stock
+  camera made them.
+- **Not yet run on a phone.** Things to watch on first use: whether ColorOS delays the background
+  job, whether HDR photos still show their brighter highlights, and whether location data
+  carries over.
+- A photo the camera rewrites more than 8 seconds after taking it (very long night shots) may be
+  converted from the earlier version.
+- 50 MP photos need a few hundred MB of memory for a moment while they convert.
+
+The RAW darkroom:
+
 - **Decoding uses Android's built-in DNG decoder**, which hands the app an already-rendered 8-bit
   image rather than the sensor's full linear data. Colour and tone editing work well on it, but
   deeply blown highlights cannot be recovered the way a true RAW converter can. A native linear
@@ -88,6 +153,13 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 - `core/Pipeline.java`: the colour and tone maths. Pure Java, thread-safe, unit-tested.
 - `core/LocalMap.java`: the blurred brightness map behind regional shadows and highlights.
 - `core/AutoTune.java`: the on-device analysis that proposes slider values.
-- `MainActivity.java`: picker, share target, preview, sliders, export.
+- `core/NaturalColour.java`: the Natural Colour look, baked into a table. Pure Java, unit-tested.
+- `core/Lut3D.java`: the 3D lookup table with tetrahedral interpolation.
+- `auto/AutoConvert.java`: the background job (JobScheduler, triggered by new photos).
+- `auto/Scanner.java`: finds new camera photos and converts the ones not handled yet.
+- `auto/Converter.java`: decode, apply the table across the cores, save the copy.
+- `HomeActivity.java`, `CompareActivity.java`, `ui/`: the home and before/after screens.
+- `Media.java`: decoding and saving through MediaStore, metadata copying.
+- `MainActivity.java`: the darkroom editor (picker, share target, preview, sliders, export).
 
 Run the tests with `./gradlew testDebugUnitTest`.
