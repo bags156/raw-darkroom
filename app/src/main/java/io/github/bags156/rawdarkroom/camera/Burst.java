@@ -30,6 +30,8 @@ public final class Burst {
         private ByteBuffer pixels;
         long timestamp;
         long crispness;
+        /** Average brightness, 0..255. */
+        float brightness;
         boolean dark;
     }
 
@@ -42,6 +44,8 @@ public final class Burst {
 
     /** Frames still expected; lowered when the camera drops one. */
     int expected;
+    /** All frames are in, and only their labels are missing. */
+    boolean waiting;
     /** Which kind of frame each sensor timestamp belongs to. */
     final Map<Long, Integer> kinds = new HashMap<>();
 
@@ -76,6 +80,8 @@ public final class Burst {
             ByteBuffer out = shot.pixels;
             boolean studioRange = isStudioRange(image);
             byte[] row = new byte[width];
+            long light = 0;
+            long looked = 0;
 
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer in = plane.getBuffer();
@@ -89,8 +95,13 @@ public final class Burst {
                 out.put(row, 0, width);
                 if (r % Frame.CRISP_ROWS == 0) {
                     shot.crispness += Frame.crispness(row, 0, width);
+                    for (int x = 0; x < width; x += 8) {
+                        light += row[x] & 0xFF;
+                        looked++;
+                    }
                 }
             }
+            shot.brightness = light / (float) looked;
             byte[] line = new byte[cw];
             for (int p = 1; p <= 2; p++) {
                 plane = image.getPlanes()[p];
@@ -131,10 +142,33 @@ public final class Burst {
         }
     }
 
-    /** Sorts out which frames are the dark ones, now that every timestamp is known. */
-    void settle() {
+    /** True once the camera has said which kind every received frame is. */
+    boolean isLabelled() {
         for (Shot s : shots) {
-            s.dark = DARK.equals(kinds.get(s.timestamp));
+            if (!kinds.containsKey(s.timestamp)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Sorts out which frames are the dark ones. The camera's labels decide, but a frame that is
+     * plainly darker than the first one, labelled or not, must never be averaged in as a normal
+     * one: labels can come late, and exposure changes can land a frame early.
+     */
+    void settle() {
+        float usual = 0f;
+        for (Shot s : shots) {
+            if (NORMAL.equals(kinds.get(s.timestamp))) {
+                usual = Math.max(usual, s.brightness);
+            }
+        }
+        if (usual == 0f && !shots.isEmpty()) {
+            usual = shots.get(0).brightness; // Normal frames are always taken first.
+        }
+        for (Shot s : shots) {
+            s.dark = DARK.equals(kinds.get(s.timestamp)) || s.brightness < 0.75f * usual;
         }
     }
 

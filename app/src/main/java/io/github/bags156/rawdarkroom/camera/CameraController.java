@@ -64,6 +64,7 @@ public final class CameraController {
     /** Bursts stop here, so that nobody has to hold still for long. */
     private static final long BURST_NS = 900_000_000L;
     private static final long BURST_TIMEOUT_MS = 6_000;
+    private static final long LABEL_WAIT_MS = 600;
     /** How much darker the highlight frames are, and how many: some cameras need a frame or two. */
     private static final double DARKER = 6.0;
     private static final int DARK_FRAMES = 3;
@@ -873,6 +874,7 @@ public final class CameraController {
                         long timestamp, long frameNumber) {
                     if (burst != null && request.getTag() instanceof Integer) {
                         burst.kinds.put(timestamp, (Integer) request.getTag());
+                        checkBurst();
                     }
                 }
 
@@ -913,8 +915,20 @@ public final class CameraController {
             };
 
     private void checkBurst() {
-        if (burst != null && burst.shots.size() >= burst.expected) {
+        final Burst b = burst;
+        if (b == null || b.shots.size() < b.expected) {
+            return;
+        }
+        if (b.isLabelled()) {
             deliverBurst();
+        } else if (!b.waiting) {
+            // The pictures can overtake the notes on which is which. Give those a moment.
+            b.waiting = true;
+            camera.postDelayed(() -> {
+                if (burst == b) {
+                    deliverBurst();
+                }
+            }, LABEL_WAIT_MS);
         }
     }
 

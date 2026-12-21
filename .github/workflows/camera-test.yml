@@ -52,9 +52,10 @@ jobs:
           profile: pixel_6
           ram-size: 4096M
           heap-size: 512M
+          cores: 4
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back ${{ matrix.camera }} -camera-front emulated
-          script: tools/camera-test.sh app/build/outputs/apk/release/app-release.apk
+          script: EXPECT_DARK=${{ matrix.camera == 'emulated' && '1' || '0' }} tools/camera-test.sh app/build/outputs/apk/release/app-release.apk
 
       - name: Keep the photos
         if: always()

@@ -20,7 +20,7 @@ adb logcat -c
 adb shell am start -W -n "$PKG/.camera.CameraActivity"
 sleep 12
 echo "--- what the cameras offer"
-adb shell dumpsys media.camera | grep -E "^== Camera HAL device|availableCapabilities|supportedHardwareLevel|sensitivityRange|exposureTimeRange" -A1 | grep -vE "^--" | head -40
+adb shell dumpsys media.camera | grep -E "\[BACKWARD_COMPATIBLE|\[(LEGACY|LIMITED|FULL|LEVEL_3|3) ?\]" | cut -c1-150
 adb exec-out screencap -p > "$OUT/viewfinder.png"
 
 # shoot NAME: press the shutter, wait for a new photo, fetch it.
@@ -71,13 +71,21 @@ else
   echo "front: flip button not found, skipped"
 fi
 
-# The lens test screen must open and report the last photo.
 adb shell am force-stop "$PKG"
+echo "--- engine speed, fresh install"
+BENCH="CLASSPATH=\$(pm path $PKG | cut -d: -f2) app_process / $PKG.photo.Benchmark"
+adb shell "$BENCH"
+echo "--- engine speed, compiled ahead"
+adb shell cmd package compile -m speed -f "$PKG"
+adb shell "$BENCH"
 adb logcat -d > "$OUT/log.txt"
 echo "--- app log"
 grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tail -60
 if grep -q "FATAL EXCEPTION" "$OUT/log.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/log.txt" | grep -q "$PKG"; then
   fail "the app crashed"
+fi
+if [ "${EXPECT_DARK:-0}" = 1 ] && ! grep -qE "[1-3] of 3 dark frames used" "$OUT/log.txt"; then
+  fail "the darker frames were not recognised or not used"
 fi
 if grep -q "full processing failed" "$OUT/log.txt"; then
   fail "the photo engine failed and a plain frame was saved"
