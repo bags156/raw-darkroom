@@ -149,9 +149,10 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         content.addView(heroCard, Ui.matchWidth(this, 22));
 
         emptyCard = Ui.card(this);
-        emptyCard.addView(Ui.text(this, "Your next photo shows up here", 17, Ui.TEXT, true));
-        TextView emptyText = Ui.text(this, "Turn on automatic conversion below and take a photo "
-                + "with your camera, or convert photos you already have.", 14, Ui.TEXT_2, false);
+        emptyCard.addView(Ui.text(this, "Conversions show up here", 17, Ui.TEXT, true));
+        TextView emptyText = Ui.text(this, "Photos you take with Raw Darkroom already have the "
+                + "look. Convert photos from the stock camera below, or ones you already have.",
+                14, Ui.TEXT_2, false);
         emptyCard.addView(emptyText, Ui.matchWidth(this, 6));
         content.addView(emptyCard, Ui.matchWidth(this, 22));
 
@@ -161,7 +162,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(Ui.text(this, "Convert new photos", 17, Ui.TEXT, true));
+        labels.addView(Ui.text(this, "Convert stock camera photos", 17, Ui.TEXT, true));
         LinearLayout statusRow = row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusDot = new View(this);
@@ -175,7 +176,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.addView(labels, weighted());
         autoSwitch = new Switch(this);
         Ui.tint(autoSwitch);
-        autoSwitch.setContentDescription("Convert new photos automatically");
+        autoSwitch.setContentDescription("Convert new photos from the stock camera automatically");
         autoSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (!updatingSwitch) {
                 onSwitch(checked);
@@ -235,8 +236,9 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         });
         LinearLayout.LayoutParams barLp = Ui.matchWidth(this, 10);
         strengthCard.addView(strengthBar, barLp);
-        strengthCard.addView(Ui.text(this, "Used for new conversions. Drag to preview it on your "
-                + "latest photo.", 13, Ui.TEXT_3, false), Ui.matchWidth(this, 10));
+        strengthCard.addView(Ui.text(this, "Used for photos you take and for new conversions. "
+                + "Drag to preview it on your latest conversion.", 13, Ui.TEXT_3, false),
+                Ui.matchWidth(this, 10));
         content.addView(strengthCard, Ui.matchWidth(this, 14));
 
         // Recent conversions.
@@ -261,9 +263,14 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         TextView darkroom = Ui.button(this, "Open the RAW darkroom", false);
         darkroom.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)));
         content.addView(darkroom, Ui.matchWidth(this, 10));
+        TextView lensTest = Ui.button(this, "Lens test", false);
+        lensTest.setOnClickListener(v -> startActivity(
+                new Intent(this, io.github.bags156.rawdarkroom.camera.LensTestActivity.class)));
+        content.addView(lensTest, Ui.matchWidth(this, 10));
 
-        TextView footer = Ui.text(this, "Copies are saved to Pictures/" + Media.OUTPUT_FOLDER
-                + ". Your originals are never changed.", 12, Ui.TEXT_3, false);
+        TextView footer = Ui.text(this, "Photos you take are saved to DCIM/Camera. Conversions "
+                + "are saved to Pictures/" + Media.OUTPUT_FOLDER + "; originals are never changed.",
+                12, Ui.TEXT_3, false);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
         content.addView(footer, Ui.matchWidth(this, 22));
 
@@ -340,7 +347,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         Runnable fixAction = null;
         if (!enabled) {
             dotColour = Ui.TEXT_3;
-            status = "Off · only photos you pick are converted";
+            status = "Off · for shots from the built-in camera";
         } else if (!access) {
             dotColour = Ui.BAD;
             status = "Paused · needs access to all your photos";
@@ -353,7 +360,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
             fixAction = this::requestUnrestricted;
         } else {
             dotColour = Ui.GOOD;
-            status = "On · watching your camera";
+            status = "On · watching the stock camera";
         }
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);

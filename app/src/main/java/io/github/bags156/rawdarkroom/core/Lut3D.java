@@ -136,6 +136,18 @@ public final class Lut3D {
         }
     }
 
+    /**
+     * The table as 8-bit RGB triplets, red fastest, then green, then blue: the layout of an
+     * OpenGL 3D texture of {@code size}³ texels (x = red, y = green, z = blue).
+     */
+    public byte[] toRgb8() {
+        byte[] out = new byte[data.length];
+        for (int i = 0; i < data.length; i++) {
+            out[i] = (byte) to8(data[i]);
+        }
+        return out;
+    }
+
     /** Looks up one encoded colour, 0..1 per channel, with the same interpolation. */
     public void lookup(double[] rgb) {
         int c = 0xFF000000 | (to8((float) rgb[0]) << 16) | (to8((float) rgb[1]) << 8)

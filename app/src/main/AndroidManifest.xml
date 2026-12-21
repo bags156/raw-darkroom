@@ -4,9 +4,13 @@
     <!--
         No Internet permission: photos never leave the phone.
 
-        Photo access is only needed for automatic conversion, which has to see new photos from
-        the camera. Converting photos you pick, and the darkroom editor, work without it.
+        The camera saves its own photos without any storage permission. Photo access is only
+        needed to convert photos from the stock camera automatically.
     -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -25,16 +29,36 @@
         android:largeHeap="true"
         android:theme="@style/AppTheme">
 
+        <!-- The camera opens when the app does. -->
         <activity
-            android:name=".HomeActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:name=".camera.CameraActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|navigation|keyboard"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:theme="@style/CameraTheme">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Launchers and shortcuts that ask for "the camera" can pick this one. -->
+            <intent-filter>
+                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+
+        <!-- Natural Colour settings, conversions of stock-camera photos, links to the rest. -->
+        <activity
+            android:name=".HomeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <activity
+            android:name=".camera.LensTestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="false" />
 
         <activity
             android:name=".CompareActivity"
