@@ -8,19 +8,12 @@ import io.github.bags156.rawdarkroom.Media;
 import io.github.bags156.rawdarkroom.core.Lut3D;
 import io.github.bags156.rawdarkroom.core.NaturalColour;
 import io.github.bags156.rawdarkroom.core.NaturalColour.Gamut;
+import io.github.bags156.rawdarkroom.core.RgbaPixels;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.IntBuffer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Applies Natural Colour to one photo and saves the copy. Thread-safe. */
 public final class Converter {
@@ -92,54 +85,10 @@ public final class Converter {
         if (bmp.getConfig() != Bitmap.Config.ARGB_8888) {
             throw new IllegalArgumentException("expected ARGB_8888");
         }
-        final int h = bmp.getHeight();
-        final int stride = bmp.getRowBytes() / 4;
-        final int w = Math.min(bmp.getWidth(), stride);
-        ByteBuffer bytes = ByteBuffer.allocateDirect(bmp.getRowBytes() * h)
-                .order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bytes = ByteBuffer.allocateDirect(bmp.getRowBytes() * bmp.getHeight());
         bmp.copyPixelsToBuffer(bytes);
-        final IntBuffer ints = bytes.asIntBuffer();
-        final int bandRows = Math.max(1, Math.min(h, (1 << 19) / Math.max(1, stride)));
-        final AtomicInteger nextRow = new AtomicInteger();
-        List<Callable<Void>> jobs = new ArrayList<>();
-        for (int t = 0; t < THREADS; t++) {
-            jobs.add(() -> {
-                IntBuffer view = ints.duplicate();
-                int[] band = new int[stride * bandRows];
-                while (true) {
-                    int y = nextRow.getAndAdd(bandRows);
-                    if (y >= h) {
-                        return null;
-                    }
-                    if (Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedException();
-                    }
-                    int rows = Math.min(bandRows, h - y);
-                    int count = stride * rows;
-                    view.position(y * stride);
-                    view.get(band, 0, count);
-                    for (int r = 0; r < rows; r++) {
-                        lut.applyRgba(band, r * stride, w);
-                    }
-                    view.position(y * stride);
-                    view.put(band, 0, count);
-                }
-            });
-        }
-        for (Future<Void> f : POOL.invokeAll(jobs)) {
-            try {
-                f.get();
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
-                if (cause instanceof OutOfMemoryError) {
-                    throw (OutOfMemoryError) cause;
-                }
-                if (cause instanceof InterruptedException) {
-                    throw (InterruptedException) cause;
-                }
-                throw new RuntimeException(cause);
-            }
-        }
+        RgbaPixels.apply(bytes, bmp.getRowBytes(), bmp.getWidth(), bmp.getHeight(), lut,
+                POOL, THREADS);
         bytes.rewind();
         bmp.copyPixelsFromBuffer(bytes);
     }
