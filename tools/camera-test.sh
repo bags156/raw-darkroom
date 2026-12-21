@@ -1,6 +1,6 @@
 #!/bin/bash
 # Takes real photos with the app on a running emulator and checks what was saved.
-# Usage: tools/camera-test.sh app-debug.apk
+# Usage: tools/camera-test.sh app-release.apk
 set -u
 APK="$1"
 PKG=io.github.bags156.rawdarkroom
@@ -19,6 +19,8 @@ adb shell wm dismiss-keyguard
 adb logcat -c
 adb shell am start -W -n "$PKG/.camera.CameraActivity"
 sleep 12
+echo "--- what the cameras offer"
+adb shell dumpsys media.camera | grep -E "^== Camera HAL device|availableCapabilities|supportedHardwareLevel|sensitivityRange|exposureTimeRange" -A1 | grep -vE "^--" | head -40
 adb exec-out screencap -p > "$OUT/viewfinder.png"
 
 # shoot NAME: press the shutter, wait for a new photo, fetch it.
