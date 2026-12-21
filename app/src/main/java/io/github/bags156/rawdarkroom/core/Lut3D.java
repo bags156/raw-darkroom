@@ -148,6 +148,64 @@ public final class Lut3D {
         return out;
     }
 
+    /**
+     * Looks up one colour without rounding: three values on a 0..255 scale, replaced in place.
+     * Same interpolation as {@link #apply}.
+     */
+    public void sample(float[] rgb) {
+        final float[] d = data;
+        final float scale = (size - 1) / 255f;
+        final int sr = 3;
+        final int sg = 3 * size;
+        final int sb = 3 * size * size;
+        float pr = clamp255(rgb[0]) * scale;
+        float pg = clamp255(rgb[1]) * scale;
+        float pb = clamp255(rgb[2]) * scale;
+        int ir = Math.min(size - 2, (int) pr);
+        int ig = Math.min(size - 2, (int) pg);
+        int ib = Math.min(size - 2, (int) pb);
+        float fr = pr - ir;
+        float fg = pg - ig;
+        float fb = pb - ib;
+        int o1;
+        int o2;
+        float w1;
+        float w2;
+        float w3;
+        if (fr > fg) {
+            if (fg > fb) {
+                o1 = sr; o2 = sr + sg; w1 = fr; w2 = fg; w3 = fb;
+            } else if (fr > fb) {
+                o1 = sr; o2 = sr + sb; w1 = fr; w2 = fb; w3 = fg;
+            } else {
+                o1 = sb; o2 = sb + sr; w1 = fb; w2 = fr; w3 = fg;
+            }
+        } else {
+            if (fb > fg) {
+                o1 = sb; o2 = sb + sg; w1 = fb; w2 = fg; w3 = fr;
+            } else if (fb > fr) {
+                o1 = sg; o2 = sg + sb; w1 = fg; w2 = fb; w3 = fr;
+            } else {
+                o1 = sg; o2 = sg + sr; w1 = fg; w2 = fr; w3 = fb;
+            }
+        }
+        int p0 = ir * sr + ig * sg + ib * sb;
+        int p1 = p0 + o1;
+        int p2 = p0 + o2;
+        int p3 = p0 + sr + sg + sb;
+        float k0 = (1f - w1) * 255f;
+        float k1 = (w1 - w2) * 255f;
+        float k2 = (w2 - w3) * 255f;
+        float k3 = w3 * 255f;
+        rgb[0] = d[p0] * k0 + d[p1] * k1 + d[p2] * k2 + d[p3] * k3;
+        rgb[1] = d[p0 + 1] * k0 + d[p1 + 1] * k1 + d[p2 + 1] * k2 + d[p3 + 1] * k3;
+        rgb[2] = d[p0 + 2] * k0 + d[p1 + 2] * k1 + d[p2 + 2] * k2 + d[p3 + 2] * k3;
+    }
+
+    private static float clamp255(float v) {
+        return v > 0f ? (v < 255f ? v : 255f) : 0f;
+    }
+
     /** Looks up one encoded colour, 0..1 per channel, with the same interpolation. */
     public void lookup(double[] rgb) {
         int c = 0xFF000000 | (to8((float) rgb[0]) << 16) | (to8((float) rgb[1]) << 8)

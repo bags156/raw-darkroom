@@ -34,8 +34,7 @@ import android.widget.TextView;
 
 import io.github.bags156.rawdarkroom.HomeActivity;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
-import io.github.bags156.rawdarkroom.auto.Converter;
-import io.github.bags156.rawdarkroom.core.NaturalColour;
+import io.github.bags156.rawdarkroom.core.Lut3D;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.util.ArrayList;
@@ -318,8 +317,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
         // Settings may have changed on the settings screen.
         look = prefs.getBoolean(KEY_LOOK, true);
         updateLookChip();
-        renderer.setLut(Converter.lut(NaturalColour.Gamut.SRGB, AutoSettings.strength(this)));
-        renderer.setMix(look ? 1f : 0f);
+        showLook();
         loadLastThumbnail();
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             hideMessage();
@@ -445,6 +443,12 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     }
 
     @Override
+    public void onBurst(Burst burst) {
+        // Camera thread.
+        CaptureSaver.save(this, burst, look, AutoSettings.strength(this));
+    }
+
+    @Override
     public void onJpeg(byte[] jpeg, long time) {
         // Camera thread.
         CaptureSaver.save(this, jpeg, time, look, AutoSettings.strength(this));
@@ -452,6 +456,10 @@ public class CameraActivity extends Activity implements CameraController.Callbac
 
     private void takePhoto() {
         if (info == null) {
+            return;
+        }
+        if (CaptureSaver.pending() >= CaptureSaver.MAX_PENDING) {
+            showMessage("Still finishing your last photos…", 1500);
             return;
         }
         controller.capture(deviceOrientation);
@@ -553,8 +561,23 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     private void toggleLook() {
         look = !look;
         prefs.edit().putBoolean(KEY_LOOK, look).apply();
-        renderer.setMix(look ? 1f : 0f);
+        showLook();
         updateLookChip();
+    }
+
+    /** Makes the viewfinder match the finished photo. Building the table takes a moment. */
+    private void showLook() {
+        final boolean natural = look;
+        final float strength = AutoSettings.strength(this);
+        renderer.setMix(1f);
+        new Thread(() -> {
+            final Lut3D table = CaptureSaver.viewfinderLook(natural, strength);
+            ui.post(() -> {
+                if (natural == look) {
+                    renderer.setLut(table);
+                }
+            });
+        }, "viewfinder-look").start();
     }
 
     private void updateLookChip() {
@@ -696,7 +719,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
 
     @Override
     public void onHoldEnd() {
-        renderer.setMix(look ? 1f : 0f);
+        renderer.setMix(1f);
     }
 
     // ------------------------------------------------------------------------------ Helpers

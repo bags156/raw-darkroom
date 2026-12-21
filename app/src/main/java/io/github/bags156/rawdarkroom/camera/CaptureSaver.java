@@ -2,18 +2,32 @@ package io.github.bags156.rawdarkroom.camera;
 
 import android.content.ContentResolver;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
+import android.graphics.Gainmap;
 import android.graphics.ImageDecoder;
 import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
 
 import io.github.bags156.rawdarkroom.Media;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
+import io.github.bags156.rawdarkroom.core.Lut3D;
+import io.github.bags156.rawdarkroom.core.NaturalColour;
+import io.github.bags156.rawdarkroom.photo.BurstMerger;
+import io.github.bags156.rawdarkroom.photo.Finisher;
+import io.github.bags156.rawdarkroom.photo.Frame;
+import io.github.bags156.rawdarkroom.photo.Merged;
+import io.github.bags156.rawdarkroom.photo.Plain;
+import io.github.bags156.rawdarkroom.photo.PreviewLook;
+import io.github.bags156.rawdarkroom.photo.Rows;
+import io.github.bags156.rawdarkroom.photo.Style;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -26,15 +40,24 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Turns each camera JPEG into the saved photo: decoded upright, Natural Colour applied (if on),
- * saved to DCIM/Camera with the camera's metadata. One photo at a time, in the background, so
- * the shutter is free again straight away.
+ * Turns what the camera captured into the saved photo: merges the burst, finishes it (tone,
+ * detail, colour, HDR), and saves it to DCIM/Camera with its metadata. One photo at a time, in
+ * the background, so the shutter is free again straight away.
+ *
+ * <p>If the full processing fails for any reason, the best single frame is saved instead.
  */
 public final class CaptureSaver {
 
     public static final String CAMERA_PATH = Environment.DIRECTORY_DCIM + "/Camera";
+    /** What happened to the last photo, for the lens test. */
+    static final String KEY_LAST_REPORT = "camera_last_report";
+    /** Photos that may wait their turn. Each holds a few hundred megabytes. */
+    static final int MAX_PENDING = 3;
+
+    private static final String TAG = "CaptureSaver";
     private static final String KEY_LAST_PHOTO = "camera_last_photo";
     private static final int THUMB_SIZE = 240;
+    private static final int JPEG_QUALITY = 96;
 
     public interface Listener {
         /** Main thread. {@code thumb} is a small version of the saved photo. */
@@ -46,6 +69,13 @@ public final class CaptureSaver {
         /** Main thread: how many photos are still being processed. */
         void onBusy(int pending);
     }
+
+    private static final int THREADS = Math.max(2, Runtime.getRuntime().availableProcessors() - 1);
+    private static final Rows ROWS = new Rows(Executors.newFixedThreadPool(THREADS, r -> {
+        Thread t = new Thread(r, "photo");
+        t.setDaemon(true);
+        return t;
+    }), THREADS);
 
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "capture-saver");
@@ -73,50 +103,77 @@ public final class CaptureSaver {
         return s == null ? null : Uri.parse(s);
     }
 
-    /** Queues one photo. Safe from any thread. */
+    /** How photos are finished: with the Natural look at a strength, or without it. */
+    private static Style style(boolean look, float strength) {
+        Style s = new Style();
+        if (look && strength > 0f) {
+            s.look = NaturalColour.buildForCamera(strength);
+        }
+        return s;
+    }
+
+    /** A table that makes the viewfinder look like the finished photo. */
+    public static Lut3D viewfinderLook(boolean look, float strength) {
+        return PreviewLook.build(style(look, strength));
+    }
+
+    // ------------------------------------------------------------------------------- Queueing
+
+    /** Queues a burst, and closes it when done. Safe from any thread. */
+    public static void save(Context context, final Burst burst, final boolean look,
+            final float strength) {
+        final Context app = context.getApplicationContext();
+        queue(app, () -> {
+            try {
+                return process(app, burst, look, strength);
+            } finally {
+                burst.close();
+            }
+        });
+    }
+
+    /** Queues a single JPEG, from cameras without burst support. Safe from any thread. */
     public static void save(Context context, final byte[] jpeg, final long time,
             final boolean look, final float strength) {
         final Context app = context.getApplicationContext();
+        queue(app, () -> process(app, jpeg, time, look, strength));
+    }
+
+    private interface Job {
+        /** Saves the photo and returns it with a thumbnail. */
+        Saved run() throws IOException, InterruptedException;
+    }
+
+    private static final class Saved {
+        final Uri uri;
+        final Bitmap thumb;
+
+        Saved(Uri uri, Bitmap thumb) {
+            this.uri = uri;
+            this.thumb = thumb;
+        }
+    }
+
+    private static void queue(final Context app, final Job job) {
         final int queued = PENDING.incrementAndGet();
         MAIN.post(() -> notifyBusy(queued));
         WORK.execute(() -> {
             try {
-                ContentResolver resolver = app.getContentResolver();
-                Bitmap bmp = Media.decode(ImageDecoder.createSource(ByteBuffer.wrap(jpeg)), 0);
-                try {
-                    if (look && strength > 0f) {
-                        Converter.apply(bmp, Converter.lut(Converter.gamutOf(bmp), strength));
+                final Saved saved = job.run();
+                AutoSettings.prefs(app).edit()
+                        .putString(KEY_LAST_PHOTO, saved.uri.toString()).apply();
+                MAIN.post(() -> {
+                    Listener l = listener;
+                    if (l != null) {
+                        l.onSaved(saved.uri, saved.thumb);
                     }
-                    ExifInterface exif = null;
-                    try {
-                        exif = new ExifInterface(new ByteArrayInputStream(jpeg));
-                    } catch (IOException | RuntimeException ignored) {
-                        exif = null;
-                    }
-                    String name = "IMG_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-                            .format(new Date(time)) + ".jpg";
-                    final Uri uri = Media.saveJpeg(resolver, bmp, name, time,
-                            Converter.JPEG_QUALITY, CAMERA_PATH, exif);
-                    SharedPreferences prefs = AutoSettings.prefs(app);
-                    prefs.edit().putString(KEY_LAST_PHOTO, uri.toString()).apply();
-                    float k = THUMB_SIZE / (float) Math.max(bmp.getWidth(), bmp.getHeight());
-                    final Bitmap thumb = Bitmap.createScaledBitmap(bmp,
-                            Math.max(1, Math.round(bmp.getWidth() * k)),
-                            Math.max(1, Math.round(bmp.getHeight() * k)), true);
-                    MAIN.post(() -> {
-                        Listener l = listener;
-                        if (l != null) {
-                            l.onSaved(uri, thumb);
-                        }
-                    });
-                } finally {
-                    bmp.recycle();
-                }
+                });
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                final String why = e instanceof OutOfMemoryError ? "not enough memory"
-                        : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                Log.e(TAG, "photo not saved", e);
+                final String why = reason(e);
+                report(app, "Not saved: " + why);
                 MAIN.post(() -> {
                     Listener l = listener;
                     if (l != null) {
@@ -135,5 +192,271 @@ public final class CaptureSaver {
         if (l != null) {
             l.onBusy(pending);
         }
+    }
+
+    private static String reason(Throwable e) {
+        return e instanceof OutOfMemoryError ? "not enough memory"
+                : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+    }
+
+    private static void report(Context app, String text) {
+        Log.i(TAG, text);
+        AutoSettings.prefs(app).edit().putString(KEY_LAST_REPORT, text).apply();
+    }
+
+    // -------------------------------------------------------------------------------- Bursts
+
+    private static Saved process(Context app, Burst burst, boolean look, float strength)
+            throws IOException, InterruptedException {
+        long started = SystemClock.elapsedRealtime();
+        Style style = style(look, strength);
+        Bitmap photo;
+        String how;
+        try {
+            Merged merged = merge(burst);
+            long mergedAt = SystemClock.elapsedRealtime();
+            Finisher.Result[] result = new Finisher.Result[1];
+            photo = finish(merged, style, burst.rotation, result);
+            long done = SystemClock.elapsedRealtime();
+            how = describe(burst, merged, result[0], mergedAt - started, done - mergedAt);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            // Never lose the photo: save the best frame with the colour look alone.
+            Log.e(TAG, "full processing failed", e);
+            photo = plain(burst, style.look);
+            how = "Saved a single frame: " + reason(e);
+        }
+        try {
+            final Bitmap b = photo;
+            Uri uri = Media.saveJpeg(app.getContentResolver(), b, name(burst.time), burst.time,
+                    JPEG_QUALITY, CAMERA_PATH, target -> tag(target, burst));
+            report(app, how);
+            return new Saved(uri, thumbnail(b));
+        } finally {
+            photo.recycle();
+        }
+    }
+
+    private static Merged merge(Burst burst) throws InterruptedException {
+        Burst.Shot reference = burst.reference();
+        BurstMerger merger = new BurstMerger(burst.load(reference, null), ROWS);
+        Frame scratch = null;
+        for (int pass = 0; pass < 2; pass++) {
+            for (Burst.Shot shot : burst.shots) {
+                if (shot == reference || shot.dark != (pass == 1)) {
+                    continue;
+                }
+                scratch = burst.load(shot, scratch);
+                if (pass == 0) {
+                    merger.add(scratch);
+                } else {
+                    merger.addDark(scratch);
+                }
+                // The reference stays until the end, in case it has to stand in for the photo.
+                burst.free(shot);
+            }
+        }
+        return merger.finish();
+    }
+
+    private static Bitmap finish(Merged merged, Style style, int rotation,
+            Finisher.Result[] result) throws InterruptedException {
+        final int w = merged.width;
+        final int h = merged.height;
+        boolean turned = rotation == 90 || rotation == 270;
+        Bitmap out = Bitmap.createBitmap(turned ? h : w, turned ? w : h, Bitmap.Config.ARGB_8888,
+                false, ColorSpace.get(ColorSpace.Named.SRGB));
+        Finisher.Result r = Finisher.finish(merged, style, ROWS, upright(out, w, h, rotation));
+        if (Build.VERSION.SDK_INT >= 34 && r.gainMap != null) {
+            attachGainMap(out, r, rotation);
+        }
+        result[0] = r;
+        return out;
+    }
+
+    private static Bitmap plain(Burst burst, Lut3D look) throws InterruptedException {
+        Frame f = burst.load(burst.reference(), null);
+        boolean turned = burst.rotation == 90 || burst.rotation == 270;
+        Bitmap out = Bitmap.createBitmap(turned ? f.height : f.width, turned ? f.width : f.height,
+                Bitmap.Config.ARGB_8888, false, ColorSpace.get(ColorSpace.Named.SRGB));
+        Plain.render(f, look, ROWS, upright(out, f.width, f.height, burst.rotation));
+        return out;
+    }
+
+    /** Writes finished rows into an upright bitmap, turning them on the way. */
+    private static Finisher.Sink upright(final Bitmap out, final int w, final int h,
+            final int rotation) {
+        return (argb, y, count) -> {
+            if (rotation == 0) {
+                synchronized (out) {
+                    out.setPixels(argb, 0, w, 0, y, w, count);
+                }
+                return;
+            }
+            int[] t = new int[w * count];
+            if (rotation == 180) {
+                for (int i = 0, n = w * count; i < n; i++) {
+                    t[n - 1 - i] = argb[i];
+                }
+                synchronized (out) {
+                    out.setPixels(t, 0, w, 0, h - y - count, w, count);
+                }
+                return;
+            }
+            // A band of rows becomes a band of columns.
+            for (int r = 0; r < count; r++) {
+                int s = r * w;
+                if (rotation == 90) {
+                    for (int x = 0, i = count - 1 - r; x < w; x++, i += count) {
+                        t[i] = argb[s + x];
+                    }
+                } else {
+                    for (int x = 0, i = (w - 1) * count + r; x < w; x++, i -= count) {
+                        t[i] = argb[s + x];
+                    }
+                }
+            }
+            synchronized (out) {
+                out.setPixels(t, 0, count, rotation == 90 ? h - y - count : y, 0, count, w);
+            }
+        };
+    }
+
+    /** Lets HDR screens show highlights brighter than white; other screens ignore it. */
+    private static void attachGainMap(Bitmap photo, Finisher.Result r, int rotation) {
+        if (Build.VERSION.SDK_INT < 34) {
+            return;
+        }
+        try {
+            boolean turned = rotation == 90 || rotation == 270;
+            Bitmap map = Bitmap.createBitmap(turned ? r.gainHeight : r.gainWidth,
+                    turned ? r.gainWidth : r.gainHeight, Bitmap.Config.ARGB_8888);
+            int[] px = new int[r.gainMap.length];
+            for (int i = 0; i < px.length; i++) {
+                px[i] = 0xFF000000 | (r.gainMap[i] & 0xFF) * 0x010101;
+            }
+            upright(map, r.gainWidth, r.gainHeight, rotation).rows(px, 0, r.gainHeight);
+            float most = (float) Math.pow(2, r.gainStops);
+            Gainmap gain = new Gainmap(map);
+            gain.setRatioMin(1f, 1f, 1f);
+            gain.setRatioMax(most, most, most);
+            gain.setGamma(1f, 1f, 1f);
+            gain.setEpsilonSdr(1f / 64f, 1f / 64f, 1f / 64f);
+            gain.setEpsilonHdr(1f / 64f, 1f / 64f, 1f / 64f);
+            gain.setMinDisplayRatioForHdrTransition(1f);
+            gain.setDisplayRatioForFullHdr(most);
+            photo.setGainmap(gain);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "no gain map", e); // The photo is complete without it.
+        }
+    }
+
+    // --------------------------------------------------------------------------- Single JPEGs
+
+    private static Saved process(Context app, byte[] jpeg, long time, boolean look,
+            float strength) throws IOException, InterruptedException {
+        Style style = style(look, strength);
+        Bitmap source = Media.decode(ImageDecoder.createSource(ByteBuffer.wrap(jpeg)), 0);
+        Bitmap photo = source;
+        String how;
+        try {
+            int w = source.getWidth() & ~1;
+            int h = source.getHeight() & ~1;
+            int[] px = new int[w * h];
+            source.getPixels(px, 0, w, 0, 0, w, h);
+            Merged one = Merged.fromArgb(px, w, h, ROWS);
+            px = null;
+            Finisher.Result[] result = new Finisher.Result[1];
+            photo = finish(one, style, 0, result);
+            how = "One JPEG frame: this camera does not offer bursts";
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.e(TAG, "full processing failed", e);
+            photo = source;
+            if (style.look != null) {
+                Converter.apply(source, style.look);
+            }
+            how = "Saved a single frame: " + reason(e);
+        }
+        ExifInterface exif = null;
+        try {
+            exif = new ExifInterface(new ByteArrayInputStream(jpeg));
+        } catch (IOException | RuntimeException ignored) {
+            exif = null;
+        }
+        try {
+            final ExifInterface details = exif;
+            Uri uri = Media.saveJpeg(app.getContentResolver(), photo, name(time), time,
+                    JPEG_QUALITY, CAMERA_PATH,
+                    details == null ? null : target -> Media.copyTags(details, target));
+            report(app, how);
+            return new Saved(uri, thumbnail(photo));
+        } finally {
+            photo.recycle();
+            source.recycle();
+        }
+    }
+
+    // -------------------------------------------------------------------------------- Details
+
+    private static String name(long time) {
+        return "IMG_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(time))
+                + ".jpg";
+    }
+
+    private static Bitmap thumbnail(Bitmap photo) {
+        float k = THUMB_SIZE / (float) Math.max(photo.getWidth(), photo.getHeight());
+        return Bitmap.createScaledBitmap(photo, Math.max(1, Math.round(photo.getWidth() * k)),
+                Math.max(1, Math.round(photo.getHeight() * k)), true);
+    }
+
+    private static void tag(ExifInterface e, Burst b) {
+        String taken = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(new Date(b.time));
+        String offset = new SimpleDateFormat("XXX", Locale.US).format(new Date(b.time));
+        e.setAttribute(ExifInterface.TAG_DATETIME, taken);
+        e.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, taken);
+        e.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, taken);
+        e.setAttribute(ExifInterface.TAG_OFFSET_TIME, offset);
+        e.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset);
+        e.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER);
+        e.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL);
+        if (b.exposureNs > 0) {
+            e.setAttribute(ExifInterface.TAG_EXPOSURE_TIME,
+                    String.format(Locale.US, "%.6f", b.exposureNs / 1e9));
+        }
+        if (b.iso > 0) {
+            e.setAttribute("ISOSpeedRatings", Integer.toString(b.iso));
+        }
+        if (b.aperture > 0f) {
+            e.setAttribute(ExifInterface.TAG_F_NUMBER, String.format(Locale.US, "%.2f", b.aperture));
+        }
+        if (b.focal > 0f) {
+            e.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, Math.round(b.focal * 1000f) + "/1000");
+        }
+        e.setAttribute(ExifInterface.TAG_FLASH, b.flash ? "1" : "0");
+    }
+
+    private static String describe(Burst b, Merged m, Finisher.Result r, long mergeMs, long finishMs) {
+        int dark = 0;
+        for (Burst.Shot s : b.shots) {
+            dark += s.dark ? 1 : 0;
+        }
+        return String.format(Locale.US, "%d×%d, camera %s at %.2f×, ISO %d, %s s\n"
+                        + "%d frames merged, %d of %d dark frames used%s\n"
+                        + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, HDR %s\n"
+                        + "Merge %d ms, finish %d ms, memory %d of %d MB",
+                b.width, b.height, b.cameraId, b.zoom, b.iso, shutter(b.exposureNs),
+                m.frames, m.darkFrames, dark,
+                m.darkFrames > 0 ? String.format(Locale.US, " (%.1f× darker)", m.headroom) : "",
+                r.noise, r.exposureStops, r.shadowLift, r.gainMap != null ? "yes" : "no",
+                mergeMs, finishMs,
+                (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
+                Runtime.getRuntime().maxMemory() >> 20);
+    }
+
+    private static String shutter(long ns) {
+        if (ns <= 0) {
+            return "?";
+        }
+        double s = ns / 1e9;
+        return s >= 0.4 ? String.format(Locale.US, "%.1f", s) : "1/" + Math.round(1 / s);
     }
 }
