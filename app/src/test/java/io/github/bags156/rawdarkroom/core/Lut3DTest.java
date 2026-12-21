@@ -99,4 +99,16 @@ public class Lut3DTest {
             assertEquals(swapped, rgba[0]);
         }
     }
+
+    @Test
+    public void rgb8ExportFollowsTheTextureLayout() {
+        Lut3D lut = Lut3D.identity(5);
+        byte[] rgb = lut.toRgb8();
+        assertEquals(5 * 5 * 5 * 3, rgb.length);
+        // Texel (x=r=1, y=g=2, z=b=3) of an identity table holds (1, 2, 3) / 4.
+        int i = ((3 * 5 + 2) * 5 + 1) * 3;
+        assertEquals(Math.round(255 / 4f), rgb[i] & 0xFF);
+        assertEquals(Math.round(2 * 255 / 4f), rgb[i + 1] & 0xFF);
+        assertEquals(Math.round(3 * 255 / 4f), rgb[i + 2] & 0xFF);
+    }
 }

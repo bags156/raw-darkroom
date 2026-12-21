@@ -1,51 +1,94 @@
 # Raw Darkroom
 
-An Android photo app for the OnePlus 15, built to bring back the colour of the Hasselblad-era
-OnePlus phones.
+A camera app for the OnePlus 15, built to bring back the colour of the Hasselblad-era OnePlus
+phones.
 
-- **Natural Colour, automatically.** Turn it on and every photo you take with the stock camera
-  gets a Natural Colour copy a few seconds later: accurate hues, restrained saturation,
-  believable skin, quieter greens, deep skies, highlights that fade to white. You keep the stock
-  camera's lenses, night mode, shortcuts and multi-frame detail; only the colour is re-rendered.
-- **The RAW darkroom.** Develop RAW (DNG) files from Master Mode, or any photo, with automatic
-  exposure, regional shadows and highlights, and a film-style look.
+- **The camera.** Natural Colour live in the viewfinder and on every photo: accurate hues,
+  restrained saturation, believable skin, quieter greens, deep skies, highlights that fade to
+  white. Touch and hold the viewfinder to see the photo without it.
+- **Stock-camera conversion.** For shots you still take with the built-in camera (video, or a
+  lens ColorOS keeps to itself), the app can save a Natural Colour copy of each one
+  automatically.
+- **The RAW darkroom.** Develop RAW (DNG) files, or any photo, with automatic exposure, regional
+  shadows and highlights, and a film-style look.
 
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.2. The colour maths are unit-tested and were checked on sample photos on a desktop
-JVM; the app compiles and builds in CI. Automatic conversion has not yet been run on a phone.**
-See "Known limits".
+**Status: v0.3. The colour maths are unit-tested and were checked on sample photos on a desktop
+JVM; the app compiles and builds in CI. The camera has not yet been run on a phone.** See
+"Known limits", and run the **Lens test** first.
 
 This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
 the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
 or OnePlus's processing.
 
-## Natural Colour
+## The camera
 
-1. Open the app and switch on **Convert new photos**. Android asks for access to your photos:
-   choose **Allow all** (the app has to see new photos from the camera). It then asks to let the
-   app run in the background: allow it, or Android may hold conversions back for hours.
+Opening the app opens the camera. Allow camera access the first time.
+
+- **Shutter**, or either **volume key**. The shutter's centre is orange while Natural Colour is
+  on; a thin arc circles it while photos are still being saved. Photos go to `DCIM/Camera` as
+  `IMG_<date>_<time>.jpg`, so they sit in your gallery's Camera album, with the camera's EXIF
+  (exposure, lens, time).
+- **Zoom buttons** (0.6, 1, 2, 3.5…) appear for the lenses ColorOS lets apps use; pinch for
+  anything in between. The lens test shows which lenses that is.
+- **Tap** to focus and meter on a point (held for 8 seconds). **Touch and hold** to see the
+  photo without Natural Colour.
+- **NATURAL** (top) turns the look on or off for the viewfinder and the photos. **FLASH**
+  cycles off, auto and on.
+- **The thumbnail** opens the last photo in your gallery. **The arrows** switch to the selfie
+  camera. **VIDEO** opens the stock camera's video mode.
+- **•••** opens settings: Natural Colour strength, stock-camera conversion, the darkroom and the
+  lens test.
+
+Controls turn with the phone, like the stock camera's, while the screen itself stays upright.
+
+### What Android does not let a camera app do
+
+- **Answer other apps' "take a photo" buttons.** Since Android 11 only the phone's built-in
+  camera can; that is Google's rule for every phone.
+- **Take over the double-press power shortcut or the lock-screen camera**, most likely: those
+  are ColorOS's and open the stock camera. A launcher can open Raw Darkroom instead (it answers
+  "open the camera" requests).
+
+## Lens test
+
+Settings (•••) → **Lens test**. It lists every camera ColorOS shows the app, with each lens's
+focal length, zoom range, photo sizes, RAW support, night and HDR modes offered to apps, and
+Ultra HDR support, then sums it up in plain words. After you have tapped each zoom button in the
+camera, it also shows which lens each one really used. **Share report** sends the whole thing as
+text.
+
+## Converting stock-camera photos
+
+1. Open settings (•••) and switch on **Convert stock camera photos**. Android asks for access to
+   your photos: choose **Allow all** (the app has to see new photos from the stock camera). It
+   then asks to let the app run in the background: allow it, or Android may hold conversions
+   back for hours.
 2. Take photos with the stock camera as usual. A few seconds after each one, a copy named
    `<original>_NC.jpg` appears in `Pictures/RawDarkroom`, sorted next to the original in your
    gallery. Capture time, camera details and location are copied across. Originals are never
    changed.
-3. The home screen shows your latest photo **before and after**: drag the divider. Tap
+3. Settings shows your latest conversion **before and after**: drag the divider. Tap
    **Full screen** or a recent photo for a larger view, then open it in Photos or share it.
 
-- **Strength** (home screen) sets how strong the look is for new conversions. Dragging it previews
-  the change on your latest photo.
+- **Strength** (settings) sets how strong the look is, for the camera and for conversions.
+  Dragging it previews the change on your latest conversion.
 - **Convert photos you already have** converts photos you pick, with or without automatic mode.
 - Only photos taken *after* you switch it on are converted, and only from the camera folder
-  (`DCIM/Camera`), JPEG or HEIF. Screenshots and downloads are left alone.
+  (`DCIM/Camera`), JPEG or HEIF. Screenshots, downloads and Raw Darkroom's own photos are left
+  alone.
 - If photos arrive late on ColorOS, also turn on **Auto launch** and **Allow background
-  activity** for Raw Darkroom in its app settings (there is a link on the home screen).
+  activity** for Raw Darkroom in its app settings (there is a link in settings).
 
 How it works: the job never runs on a schedule. Android wakes it when the photo library changes;
 it waits until the camera has finished writing the photo (8 seconds without changes), converts
 it, and goes back to sleep. There is no notification and no always-running service.
 
-What the look does, all in a perceptual colour space (Oklab) and baked into a 3D lookup table:
+## What Natural Colour does
+
+Everything happens in a perceptual colour space (Oklab), baked into a 3D lookup table:
 
 | | |
 |---|---|
@@ -65,7 +108,7 @@ photos keep their HDR gain map.
 
 ## The RAW darkroom
 
-Open it from the home screen, or share photos to **Raw Darkroom editor** from your gallery.
+Open it from settings (•••), or share photos to **Raw Darkroom editor** from your gallery.
 
 The darkroom does the work for you:
 
@@ -115,6 +158,18 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 
 ## Known limits
 
+The camera:
+
+- **Single-frame photos.** The stock camera merges several frames for its detail, HDR and night
+  shots; Android does not give apps that processing, so in dim light photos will be noisier than
+  the stock camera's. The lens test shows whether ColorOS offers apps a Night or HDR mode.
+- **No video yet**: VIDEO hands off to the stock camera (convert those shots if you like).
+- **No location in photos yet** (the app has no location permission).
+- **About 12.5 MP photos**, the lenses' normal binned size. The lens test shows whether a full
+  50 MP mode is available to apps.
+- **Not yet run on a phone.** If the viewfinder appears sideways or stretched, or a zoom button
+  does nothing, the lens test report is the thing to send.
+
 Natural Colour:
 
 - **Tuned by eye, not measured.** Matched photo pairs from a OnePlus 12 or 13 (the same scenes
@@ -158,7 +213,12 @@ The RAW darkroom:
 - `auto/AutoConvert.java`: the background job (JobScheduler, triggered by new photos).
 - `auto/Scanner.java`: finds new camera photos and converts the ones not handled yet.
 - `auto/Converter.java`: decode, apply the table across the cores, save the copy.
-- `HomeActivity.java`, `CompareActivity.java`, `ui/`: the home and before/after screens.
+- `camera/CameraActivity.java`: the camera screen.
+- `camera/CameraController.java`: Camera2: preview, zoom, focus, flash, capture.
+- `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.
+- `camera/CaptureSaver.java`: decode, apply the look, save to DCIM/Camera.
+- `camera/LensCatalog.java`, `camera/LensTestActivity.java`: lenses, zoom stops, the lens test.
+- `HomeActivity.java`, `CompareActivity.java`, `ui/`: settings and the before/after screens.
 - `Media.java`: decoding and saving through MediaStore, metadata copying.
 - `MainActivity.java`: the darkroom editor (picker, share target, preview, sliders, export).
 

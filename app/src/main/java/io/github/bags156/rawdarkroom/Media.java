@@ -68,9 +68,13 @@ public final class Media {
      * @param maxSide longest side in pixels, or 0 for full resolution
      */
     public static Bitmap decode(ContentResolver resolver, Uri uri, int maxSide) throws IOException {
+        return decode(ImageDecoder.createSource(resolver, uri), maxSide);
+    }
+
+    /** Like {@link #decode(ContentResolver, Uri, int)}, from any source (camera JPEG bytes, say). */
+    public static Bitmap decode(ImageDecoder.Source source, int maxSide) throws IOException {
         final ColorSpace srgb = ColorSpace.get(ColorSpace.Named.SRGB);
         final ColorSpace p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
-        ImageDecoder.Source source = ImageDecoder.createSource(resolver, uri);
         Bitmap bmp = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             decoder.setMutableRequired(true);
@@ -110,12 +114,30 @@ public final class Media {
      */
     public static Uri saveJpeg(ContentResolver resolver, Bitmap bmp, String displayName,
             long dateTaken, int quality, Uri exifSource) throws IOException {
+        ExifInterface exif = null;
+        if (exifSource != null) {
+            try (InputStream in = openOriginal(resolver, exifSource)) {
+                exif = in == null ? null : new ExifInterface(in);
+            } catch (IOException | RuntimeException e) {
+                exif = null; // Metadata is optional.
+            }
+        }
+        return saveJpeg(resolver, bmp, displayName, dateTaken, quality, OUTPUT_PATH, exif);
+    }
+
+    /**
+     * Saves a bitmap as a JPEG in {@code relativePath} (such as "DCIM/Camera") and copies capture
+     * details over from {@code exif}, which may be null. Returns the new photo's Uri.
+     */
+    public static Uri saveJpeg(ContentResolver resolver, Bitmap bmp, String displayName,
+            long dateTaken, int quality, String relativePath, ExifInterface exif)
+            throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName);
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, OUTPUT_PATH);
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath);
         if (dateTaken > 0) {
-            // Sorts the copy next to its original in the gallery.
+            // Sorts the photo by when it was taken, next to its original if it is a copy.
             values.put(MediaStore.Images.Media.DATE_TAKEN, dateTaken);
         }
         values.put(MediaStore.Images.Media.IS_PENDING, 1);
@@ -131,8 +153,8 @@ public final class Media {
                     throw new IOException("could not write the JPEG");
                 }
             }
-            if (exifSource != null) {
-                copyExif(resolver, exifSource, target);
+            if (exif != null) {
+                copyExif(exif, resolver, target);
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.Images.Media.IS_PENDING, 0);
@@ -151,12 +173,21 @@ public final class Media {
      * effort: a photo without readable metadata still saves.
      */
     public static void copyExif(ContentResolver resolver, Uri from, Uri to) {
-        try (InputStream in = openOriginal(resolver, from);
-                ParcelFileDescriptor pfd = resolver.openFileDescriptor(to, "rw")) {
-            if (in == null || pfd == null) {
+        try (InputStream in = openOriginal(resolver, from)) {
+            if (in != null) {
+                copyExif(new ExifInterface(in), resolver, to);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Metadata is optional.
+        }
+    }
+
+    /** Copies capture details from {@code source} into the saved photo {@code to}. */
+    public static void copyExif(ExifInterface source, ContentResolver resolver, Uri to) {
+        try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(to, "rw")) {
+            if (pfd == null) {
                 return;
             }
-            ExifInterface source = new ExifInterface(in);
             ExifInterface target = new ExifInterface(pfd.getFileDescriptor());
             for (String tag : EXIF_TAGS) {
                 String value = source.getAttribute(tag);
