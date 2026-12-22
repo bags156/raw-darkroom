@@ -38,7 +38,7 @@ public final class SameScene {
 
         /** The same with the two colour channels exchanged. */
         public Stamp exchanged() {
-            return new Stamp(new float[][] {v[0], v[2], v[1]});
+            return new Stamp(SameScene.exchanged(v));
         }
     }
 
@@ -82,8 +82,10 @@ public final class SameScene {
             return String.format(Locale.US, "different colours (off by %.2f)", colour);
         }
         double follows = follows(a, b);
-        if (follows < 0.4) {
-            return String.format(Locale.US, "colours that do not follow the phone's (%.2f)", follows);
+        double exchanged = follows(exchanged(a), b);
+        if (follows < 0.2 || exchanged > follows) {
+            return String.format(Locale.US, "colours that do not follow the phone's (%.2f, red and "
+                    + "blue exchanged %.2f)", follows, exchanged);
         }
         // Only a picture with some colour in it can tell pale from right.
         if (n >= 40 && wanted / n > 0.01 && vivid < 0.5 * wanted) {
@@ -99,13 +101,23 @@ public final class SameScene {
     }
 
     /**
+     * Whether this view shows beyond doubt that red and blue are where they belong. A green lawn,
+     * for one, looks much the same either way.
+     */
+    public static boolean provesRedAndBlue(Merged ours, Stamp phone) {
+        float[][] a = stamp(ours, COLS, ROWS);
+        double follows = follows(a, phone.v);
+        return follows >= 0.5 && follows - follows(exchanged(a), phone.v) >= 0.25;
+    }
+
+    private static float[][] exchanged(float[][] v) {
+        return new float[][] {v[0], v[2], v[1]};
+    }
+
+    /**
      * Whether what is reddish in one picture is reddish in the other, and so on: 1 for exactly,
      * below 0 for the opposite, NaN if the second picture has no colours to compare.
      */
-    public static double follows(Merged ours, Stamp phone) {
-        return follows(stamp(ours, COLS, ROWS), phone.v);
-    }
-
     static double follows(Stamp ours, Stamp theirs) {
         return follows(ours.v, theirs.v);
     }

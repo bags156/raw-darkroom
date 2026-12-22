@@ -213,8 +213,8 @@ final class RawSetup {
             throw new Unusable(mismatch + "; " + notes, unproven);
         }
         if (unproven) {
-            if (!(SameScene.follows(merged, phone) >= 0.6)) {
-                throw new Unusable("too little colour in view to check this lens by yet; " + notes,
+            if (!SameScene.provesRedAndBlue(merged, phone)) {
+                throw new Unusable("nothing in view tells red from blue on this lens yet; " + notes,
                         true);
             }
             RawPolicy.setPattern(context, burst.raw.lens, info.cfa);

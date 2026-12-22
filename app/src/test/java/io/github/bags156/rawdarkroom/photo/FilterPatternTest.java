@@ -113,10 +113,13 @@ public class FilterPatternTest {
         LightColour.match(info, new RawStamp(info, frame, 1), phone);
         Merged wrong = develop();
         assertTrue(SameScene.mismatch(wrong, phone) != null);
+        assertFalse(SameScene.provesRedAndBlue(wrong, phone));
 
         shoot(OFFICE, ALL[3], ALL[3]);
         LightColour.match(info, new RawStamp(info, frame, 1), phone);
-        String why = SameScene.mismatch(develop(), phone);
+        Merged right = develop();
+        String why = SameScene.mismatch(right, phone);
         assertTrue(why, why == null);
+        assertTrue(SameScene.provesRedAndBlue(right, phone));
     }
 }
