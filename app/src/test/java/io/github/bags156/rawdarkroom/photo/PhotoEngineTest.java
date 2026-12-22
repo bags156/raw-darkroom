@@ -270,6 +270,46 @@ public class PhotoEngineTest {
         }
     }
 
+    /** Phones often smooth or crush shadows until they look perfectly clean. */
+    @Test
+    public void cleanShadowsDoNotHideNoiseElsewhere() throws Exception {
+        BurstMerger merger = null;
+        for (int k = 0; k < 6; k++) {
+            Frame f = new Frame(W, H);
+            Random random = new Random(500 + k);
+            for (int y = 0; y < H; y++) {
+                for (int x = 0; x < W; x++) {
+                    double v = x < W / 3 ? 36 + random.nextGaussian() * 0.6
+                            : 150 + random.nextGaussian() * 7;
+                    f.y[y * W + x] = (byte) Math.round(Math.max(0, Math.min(255, v)));
+                }
+            }
+            java.util.Arrays.fill(f.cb, (byte) 128);
+            java.util.Arrays.fill(f.cr, (byte) 128);
+            if (merger == null) {
+                merger = new BurstMerger(f, ROWS);
+            } else {
+                merger.add(f);
+            }
+        }
+        final int[] px = new int[W * H];
+        Finisher.finish(merger.finish(), new Style(), ROWS,
+                (argb, y, n) -> System.arraycopy(argb, 0, px, y * W, n * W));
+        double sum = 0;
+        double squares = 0;
+        int n = 0;
+        for (int y = 40; y < H - 40; y++) {
+            for (int x = W / 2; x < W - 40; x++) {
+                int g = (px[y * W + x] >> 8) & 0xFF;
+                sum += g;
+                squares += g * g;
+                n++;
+            }
+        }
+        double grain = Math.sqrt(squares / n - (sum / n) * (sum / n));
+        assertTrue("grain left on the wall: " + grain, grain < 1.5);
+    }
+
     @Test
     public void processingAddsContrastDetailAndColour() throws Exception {
         // What the app is for: a flat single frame must come out visibly richer.

@@ -184,7 +184,8 @@ public final class Finisher {
             });
             for (int l = 0; l < LUMA_LEVELS; l++) {
                 collect(found, 1 + LUMA_LEVELS, l + 1, luma[l]);
-                lumaNoise[l] = spread(luma[l], l == 0 ? 1.10f : (l == 1 ? 1.18f : 1.32f));
+                lumaNoise[l] = spread(luma[l], l == 0 ? 1.10f : (l == 1 ? 1.18f : 1.32f),
+                        m.noisePixel != null);
                 float[] limit = l == 0 ? m.noisePixel : m.noiseCell;
                 float share = l == 0 ? 1.0f : (l == 1 ? 0.95f : 0.7f);
                 cap(lumaNoise[l], limit, share, ONE_FRAME_LUMA * (l == 0 ? 1f : (l == 1 ? 0.7f : 0.45f)));
@@ -293,7 +294,7 @@ public final class Finisher {
             // Noise fades at coarser scales; real colour does not. These limits keep large
             // patches of true colour from ever being taken for noise.
             final float[] share = {1.0f, 0.7f, 0.42f, 0.25f, 0.15f};
-            colourNoise[l] = spread(bins, correction[l]);
+            colourNoise[l] = spread(bins, correction[l], m.noiseColour != null);
             cap(colourNoise[l], m.noiseColour, share[l], ONE_FRAME_COLOUR * share[l]);
         }
     }
@@ -335,25 +336,32 @@ public final class Finisher {
         }
     }
 
-    /** The calm end of each bin, joined into a value for every brightness level. */
-    private static float[] spread(float[][] bins, float correction) {
+    /**
+     * The calm end of each bin, joined into a value for every brightness level.
+     *
+     * @param measured whether the burst has measured the noise too, which then limits the result
+     */
+    private static float[] spread(float[][] bins, float correction, boolean measured) {
         float[] v = new float[NOISE_BINS];
         for (int b = 0; b < NOISE_BINS; b++) {
             v[b] = bins[b].length < 12 ? -1f : bins[b][bins[b].length * 6 / 100] * correction;
         }
         // Noise shrinks, if anything, as tones get brighter. A bright bin that reads noisier than
         // the mid-tones is really full of texture (foliage, clouds), which must be kept. Beyond
-        // white, values come from a darker frame and are allowed a little more.
+        // white, values come from a darker frame and are allowed a little more. When the burst has
+        // measured the noise, that is the better limit: some phones smooth their shadows, and
+        // calm shadows then say nothing about the other tones.
         float calm = Float.MAX_VALUE;
         for (int b = 0; b < NOISE_BINS; b++) {
             if (v[b] < 0f) {
                 continue;
             }
-            if (b >= 3 && calm < Float.MAX_VALUE) {
+            if (b >= 3 && calm < Float.MAX_VALUE && (b >= 8 || !measured)) {
                 v[b] = Math.min(v[b], calm * (b < 8 ? 1.2f : 2f));
             }
             if (b >= 1 && b < 8) {
-                calm = Math.min(calm, v[b]);
+                // With a burst, compare highlights with the tones next to them.
+                calm = measured ? v[b] : Math.min(calm, v[b]);
             }
         }
         float[] filled = new float[NOISE_BINS];

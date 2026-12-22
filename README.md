@@ -17,8 +17,8 @@ No account, no cloud, no analytics and no Internet permission. Photos never leav
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
 **Status: v0.4. The photo engine is unit-tested and was tuned on real handheld phone bursts and
-bracketed photos. The whole app is tested on an Android emulator with a virtual camera. How it
-performs with the OnePlus 15's own camera is still being tuned.** See "Known limits".
+bracketed photos. Taking, processing and saving photos is tested on an Android emulator with
+virtual cameras. It has not been measured or tuned on a OnePlus 15 yet.** See "Known limits".
 
 This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
 the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
@@ -70,8 +70,8 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
 5. **Colour and HDR.** Contrast, colour and the Natural look, then an Ultra HDR gain map, so real
    highlights glow on an HDR screen (Android 14 and later).
 
-It takes a second or two in the background while the shutter stays ready; an arc circles the
-shutter meanwhile. If anything goes wrong, the best single frame is saved instead.
+This happens in the background, so you can take the next photo meanwhile; an arc circles the
+shutter until it is done. The lens test shows how long your last photo took. If anything goes wrong, the best single frame is saved instead.
 
 With the flash, or on a camera that cannot stream full-size frames, a photo is one frame, finished
 the same way.

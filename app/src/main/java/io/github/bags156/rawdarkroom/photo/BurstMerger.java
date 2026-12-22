@@ -274,26 +274,17 @@ public final class BurstMerger {
                 seen += hist[b][v];
             }
         }
-        // A brightness found only on something that moved reads as wildly noisy. Real noise
-        // cannot do that: it eases off towards bright tones, and is a few times stronger in dark
-        // ones at most.
-        float calmest = Float.MAX_VALUE;
-        for (float v : bins) {
-            if (v >= 0f) {
-                calmest = Math.min(calmest, v);
-            }
+        // A brightness found only on something that moved reads as wildly noisy, so no level may
+        // stray far from what most of the picture shows. Deep shadows are left out of that
+        // judgement: phones often crush or smooth them until they look perfectly clean, which
+        // says nothing about the rest.
+        float usual = typical(hist, bins, 2);
+        if (usual < 0f) {
+            usual = typical(hist, bins, 0);
         }
-        float darker = Float.MAX_VALUE;
-        for (int b = 0; b < BINS; b++) {
-            if (bins[b] < 0f) {
-                continue;
-            }
-            bins[b] = Math.min(bins[b], calmest * 3.5f);
-            if (b > 1 && darker < Float.MAX_VALUE) {
-                bins[b] = Math.min(bins[b], darker * 1.3f);
-            }
-            if (b > 0) {
-                darker = Math.min(darker, bins[b]);
+        if (usual >= 0f) {
+            for (int b = 0; b < BINS; b++) {
+                bins[b] = Math.min(bins[b], usual * (b < 2 ? 3.5f : 1.6f));
             }
         }
         // Fill the gaps from the nearest measured level.
@@ -318,6 +309,42 @@ public final class BurstMerger {
             out[i] = filled[b0] * (1f - t) + filled[b1] * t;
         }
         return out;
+    }
+
+    /** The spread that half the measured pixels stay below, from bin {@code first} up. */
+    private static float typical(int[][] hist, float[] bins, int first) {
+        long[] count = new long[BINS];
+        long total = 0;
+        long everything = 0;
+        for (int b = 0; b < BINS; b++) {
+            for (int c : hist[b]) {
+                count[b] += c;
+            }
+            everything += count[b];
+            if (b >= first && bins[b] >= 0f) {
+                total += count[b];
+            } else {
+                count[b] = 0;
+            }
+        }
+        if (total == 0 || total < everything / 20) {
+            return -1f;
+        }
+        long seen = 0;
+        float level = 0f;
+        while (seen < (total + 1) / 2) {
+            // The next calmest bin; there are only sixteen.
+            int next = -1;
+            for (int b = 0; b < BINS; b++) {
+                if (count[b] > 0 && (next < 0 || bins[b] < bins[next])) {
+                    next = b;
+                }
+            }
+            level = bins[next];
+            seen += count[next];
+            count[next] = 0;
+        }
+        return level;
     }
 
     // ------------------------------------------------------------------------- Darker frames

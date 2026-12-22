@@ -43,6 +43,9 @@ public final class NaturalColour {
     private static final double SKIN_HUE = 56;
     private static final double SKIN_HALF_WIDTH = 24;
     private static final double SKIN_PULL = 0.25;
+    /** Pinks, lips and skin together: colours the camera look must not turn yellow. */
+    private static final double ROSY_HUE = 42;
+    private static final double ROSY_HALF_WIDTH = 50;
 
     /** Overall saturation, slightly restrained. */
     private static final double GLOBAL_CHROMA = 0.93;
@@ -177,7 +180,8 @@ public final class NaturalColour {
         double skin = bandWeight(h, SKIN_HUE, SKIN_HALF_WIDTH)
                 * smoothstep(0.02, 0.04, C) * (1.0 - smoothstep(0.12, 0.17, C))
                 * smoothstep(0.30, 0.45, L) * (1.0 - smoothstep(0.88, 0.96, L));
-        hueShift += SKIN_PULL * skin * hueDelta(SKIN_HUE, h);
+        // The camera's own photos need little of it, and too much turns lips and cheeks ochre.
+        hueShift += restraint * SKIN_PULL * skin * hueDelta(SKIN_HUE, h);
 
         double h2 = Math.toRadians(h + hueShift);
         double C2 = C * chromaScale * (1.0 - restraint * (1.0 - GLOBAL_CHROMA) * colourful);
@@ -200,8 +204,11 @@ public final class NaturalColour {
         double a2 = C2 * Math.cos(h2);
         double b2 = C2 * Math.sin(h2);
 
-        // A touch of warmth in the mid-tones.
+        // A touch of warmth in the mid-tones. Skin is warm already: on the camera's own photos,
+        // more would only yellow it.
         double mid = smoothstep(0.05, 0.25, L2) * (1.0 - smoothstep(0.85, 1.0, L2));
+        double rosy = bandWeight(h, ROSY_HUE, ROSY_HALF_WIDTH) * smoothstep(0.012, 0.030, C);
+        mid *= 1.0 - (1.0 - restraint) * Math.min(1.0, 1.5 * rosy);
         a2 += WARM_A * mid;
         b2 += WARM_B * mid;
 
