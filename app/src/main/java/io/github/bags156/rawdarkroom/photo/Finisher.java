@@ -74,6 +74,29 @@ public final class Finisher {
         }
     }
 
+    // Where the middle and the dark parts of a picture should end up, as display values.
+    private static final double MID_DAY = 108;
+    private static final double MID_NIGHT = 58;
+    private static final double LOW_DAY = 45;
+    private static final double LOW_NIGHT = 16;
+
+    /** The brightness, in stops, that the look and the S-curve will show as {@code display}. */
+    private double stopsOf(double display) {
+        double v = style.look == null ? display : style.look.before(display);
+        double lo = 0;
+        double hi = 1;
+        double want = Curves.decodeExact(v / 255);
+        for (int i = 0; i < 24; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (contrast(style, mid) < want) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return Math.log(Math.max(1e-6, hi)) / Math.log(2);
+    }
+
     private final Merged m;
     private final Style style;
     private final Rows rows;
@@ -645,22 +668,26 @@ public final class Finisher {
 
         final float faceShare = mapFaces();
 
-        // Exposure: part of the way to a mid-grey average, so night stays night, and never so
-        // far that a large bright area (a pale wall, the sky) washes out.
-        double centre = 0.5 * mean + 0.5 * p50;
-        double ev = 0.34 * (-2.45 - centre);
-        double room = -0.95 - percentile(sorted, 0.84);
-        ev = Math.max(-0.35, Math.min(0.7, Math.min(ev, Math.max(0, room))));
+        // Exposure: towards the brightness such a scene is expected to have. Daylight pictures
+        // look right with their middle tone just below mid-grey; night should stay night.
+        double centre = 0.35 * mean + 0.65 * p50;
+        double night = style.night;
+        double ev = style.toneMatch * (stopsOf(MID_DAY + (MID_NIGHT - MID_DAY) * night) - centre);
+        ev = Math.max(-1.2, Math.min(style.toneMatch > 0.6f ? 3.5 : 0.8, ev));
         if (faceShare > 0.002f) {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
         }
         exposure = (float) Math.pow(2, ev);
-        double white = Math.max(1.0, Math.min(Curves.MAX_LINEAR, Math.pow(2, p997 + ev) * 1.06));
-        // Lift shadows where the scene really has more range than a screen: dark areas next to a
-        // window. Dark things in an even light are left dark.
-        double depth = clamp01((-3.2 - p10 - ev) / 3.2);
-        double range = clamp01(Math.log(white) / Math.log(2) / 2.2);
-        double lift = style.shadowLift * depth * (0.18 + 0.82 * range);
+        // The brightest part of the scene becomes white. Where nothing reaches it, the bright
+        // tones are stretched part of the way, or paper and clouds would look grey.
+        double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, p997 + ev) * 1.06));
+        if (white < 1.0) {
+            white = 1.0 - (1.0 - white) * Math.min(1.0, 0.9 * style.toneMatch) * (1.0 - 0.7 * night);
+        }
+        // Open the shadows as far as such a scene is expected to show them. This acts on areas,
+        // not on pixels, so texture inside them keeps its contrast.
+        double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * night) - (p10 + ev);
+        double lift = Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
         result.exposureStops = (float) ev;
         result.shadowLift = (float) lift;
         result.white = (float) white;
@@ -679,7 +706,7 @@ public final class Finisher {
         // Black point: haze and flare leave the darkest parts grey. Judged after the lift.
         double[] curve = new double[LOG_N + 2];
         double darkest = toneOf(Math.pow(2, p02) * exposure, lift, white, 0.0);
-        double black = Math.max(0.0, Math.min(0.022, darkest * 0.8));
+        double black = Math.max(0.0, Math.min(style.maxBlack, darkest * 0.8));
         result.black = (float) black;
         for (int i = 0; i < curve.length; i++) {
             double x = Math.pow(2, LOG_MIN + i / (double) LOG_SCALE) * exposure;
@@ -763,8 +790,8 @@ public final class Finisher {
             return 0;
         }
         double face = sum / weight + ev;
-        if (face < -3.2) {
-            return Math.min(0.5, 0.5 * (-3.2 - face));
+        if (face < -2.3) {
+            return Math.min(0.7, 0.45 * (-2.3 - face));
         }
         return face > -1.0 ? Math.max(-0.4, 0.6 * (-1.0 - face)) : 0;
     }
@@ -803,6 +830,10 @@ public final class Finisher {
             double slope = (white - knee) / (1 - knee);
             double u = (x - knee) / (white - knee);
             x = knee + (1 - knee) * (slope * u) / (1 + (slope - 1) * u);
+        }
+        if (white < 1.0) {
+            double u = clamp01(x / white);
+            x *= 1 + (1 / white - 1) * u * u * (3 - 2 * u);
         }
         x = Math.min(1.0, x);
         x = Math.max(0.0, (x - black) / (1.0 - black));

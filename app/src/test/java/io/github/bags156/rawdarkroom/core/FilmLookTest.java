@@ -45,22 +45,29 @@ public class FilmLookTest {
     }
 
     @Test
-    public void coloursGetRicherAndGreensStayGreen() {
+    public void greensStayGreenAndCalm() {
         float[][] greens = {{87, 108, 67}, {110, 140, 70}, {70, 148, 73}};
         for (float[] c : greens) {
             double[] before = lch(c);
             double[] after = lch(look(c));
-            assertTrue("chroma", after[1] > before[1] * 1.15);
-            assertEquals("hue", before[2], after[2], 3.0);
+            assertTrue("chroma", after[1] < before[1] * 1.30 && after[1] > before[1] * 0.9);
+            assertEquals("hue", before[2], after[2], 5.0);
         }
     }
 
     @Test
-    public void skinLeansToGoldButNeverToOchreOrPink() {
+    public void skinKeepsItsHue() {
         float[][] skin = {{222, 184, 166}, {194, 150, 130}, {170, 120, 96}, {115, 82, 68}, {92, 62, 50}};
         for (float[] c : skin) {
             double shift = lch(look(c))[2] - lch(c)[2];
-            assertTrue("shift " + shift + " for " + c[0], shift > -1.5 && shift < 7.5);
+            assertTrue("shift " + shift + " for " + c[0], Math.abs(shift) < 5.0);
+        }
+    }
+
+    @Test
+    public void theCurveCanBeUndone() {
+        for (double v = 0.05; v < 1; v += 0.1) {
+            assertEquals(v, FilmLook.curve(FilmLook.before(v, 0.55), 0.55), 0.002);
         }
     }
 

@@ -3,14 +3,14 @@ package io.github.bags156.rawdarkroom.core;
 /**
  * The camera's own colour rendering: the Natural look for photos this app develops itself.
  *
- * <p>Most of it is one idea borrowed from film: a contrast curve that acts on red, green and blue
- * separately. That deepens shadows, enriches colour in the middle tones, lets highlights fade to
- * white, and leans skin and reds slightly towards gold, all at once and without a visible seam.
- * A few hue-by-hue adjustments follow in Oklab, a perceptual colour space: deeper greens that
- * stay green, blues that do not turn purple, and a soft ceiling on neon colours.
+ * <p>Its aim is the calm, clear rendering that Hasselblad-era OnePlus phones were liked for:
+ * clean blacks, steady middle tones, skin and reds that keep their hue, greens and skies that are
+ * never vivid. A gentle contrast curve acts partly on red, green and blue separately, as film
+ * does, which adds depth without looking processed. Small hue-by-hue adjustments follow in Oklab,
+ * a perceptual colour space, with a soft ceiling on neon colours.
  *
  * <p>Greys stay exactly grey, so white balance is the camera's. The look is this project's own,
- * tuned by eye and against published descriptions of how natural-looking cameras behave. It
+ * tuned by comparing brightness and colour statistics of published sample photos. It
  * contains no data from, and is not affiliated with, Hasselblad, OPPO or OnePlus.
  */
 public final class FilmLook {
@@ -35,26 +35,26 @@ public final class FilmLook {
     private static final double[] SLOPE = slopes(IN, OUT);
 
     /** How much of the curve acts on each channel by itself; the rest acts on brightness. */
-    private static final double PER_CHANNEL = 0.72;
+    private static final double PER_CHANNEL = 0.45;
 
     // Hue bands in Oklab degrees, fading in and out with a raised cosine.
     //                                    centre  half  chroma  hue   light
     //                                            width scale   shift shift
     private static final double[][] BANDS = {
-        /* reds: a little warmer     */ {  27,    26,   1.04,  +3.0, -0.006},
-        /* skin and orange           */ {  56,    24,   1.00,  +1.6,  0.000},
-        /* yellows                   */ { 100,    22,   0.98,   0.0, -0.004},
-        /* greens: deeper, true      */ { 138,    32,   1.08,   0.0, -0.012},
-        /* cyans                     */ { 205,    28,   1.02,  +1.5,  0.000},
-        /* sky blues: deeper         */ { 252,    24,   1.06,  +2.5, -0.012},
-        /* deep blues: not purple    */ { 280,    26,   1.02,  -5.0, -0.010},
-        /* purples and magentas      */ { 325,    30,   1.00,  -1.0, -0.006},
+        /* reds: never orange        */ {  27,    26,   1.00,  -1.5, -0.004},
+        /* skin and orange: as it is */ {  56,    24,   0.97,  -1.5,  0.004},
+        /* yellows                   */ { 100,    22,   0.95,   0.0,  0.000},
+        /* greens: calm, true        */ { 138,    34,   0.92,  -2.0, -0.006},
+        /* cyans                     */ { 205,    28,   0.94,  +1.5,  0.000},
+        /* skies: clear, not vivid   */ { 252,    26,   0.98,  +1.5, -0.006},
+        /* deep blues: not purple    */ { 280,    26,   0.96,  -3.0, -0.006},
+        /* purples and magentas      */ { 325,    30,   0.96,   0.0,  0.000},
     };
 
     /** Colours stronger than this are held back softly instead of turning neon. */
-    private static final double KNEE = 0.17;
+    private static final double KNEE = 0.15;
     private static final double RANGE = 0.13;
-    private static final double GLOBAL_CHROMA = 1.03;
+    private static final double GLOBAL_CHROMA = 1.0;
 
     private FilmLook() {
     }
@@ -173,6 +173,21 @@ public final class FilmLook {
         double full = OUT[i] * (2 * t3 - 3 * t2 + 1) + OUT[i + 1] * (3 * t2 - 2 * t3)
                 + span * (SLOPE[i] * (t3 - 2 * t2 + t) + SLOPE[i + 1] * (t3 - t2));
         return Math.max(0, Math.min(1, (x + strength * (full - x)) / 255));
+    }
+
+    /** The display value, 0..1, that the curve turns into {@code out}. */
+    public static double before(double out, double strength) {
+        double lo = 0;
+        double hi = 1;
+        for (int i = 0; i < 24; i++) {
+            double mid = 0.5 * (lo + hi);
+            if (curve(mid, strength) < out) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return 0.5 * (lo + hi);
     }
 
     /** Slopes for a smooth curve through the points that never overshoots (Fritsch-Carlson). */

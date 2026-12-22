@@ -67,8 +67,8 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
    bright ones by region, but only as far as the scene needs it.
-5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light, gentler in harsh
-   light, calmer where colours are already vivid), then an Ultra HDR gain map, so real highlights
+5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
+   gentler in harsh light, calmer where colours are already vivid), then an Ultra HDR gain map, so real highlights
    glow on an HDR screen (Android 14 and later).
 
 This happens in the background, so you can take the next photo meanwhile; an arc circles the
@@ -114,13 +114,14 @@ it, and goes back to sleep. There is no notification and no always-running servi
 
 ## The camera's look
 
-The camera renders colour the way film does (`core/FilmLook.java`): a contrast curve acts mostly
-on red, green and blue separately. Shadows deepen, middle tones get richer, highlights fade to
-white, and skin and reds lean slightly towards gold. Greens get deeper but stay green, blues do
-not turn purple, and greys stay exactly grey.
+The camera aims for the calm, clear rendering Hasselblad-era OnePlus phones were liked for: clean
+blacks, open shadows, a steady middle tone, skin and reds that keep their hue, and greens and skies
+that are never vivid (`core/FilmLook.java`, `photo/NaturalLook.java`).
 
-It is this project's own look, tuned by eye and against published descriptions of cameras known
-for natural colour. It contains no data from Hasselblad, OPPO or OnePlus.
+It was tuned by comparing brightness, colour and contrast statistics of published sample photos: six
+scenes shot on both a OnePlus 13 and a OnePlus 15, and 35 more from a OnePlus 13 review. Only
+those statistics were used. The app contains no photos, tables or code from Hasselblad, OPPO or
+OnePlus, and is not affiliated with them.
 
 ## What Natural Colour does to stock-camera photos
 
