@@ -678,10 +678,11 @@ public final class Finisher {
         double filled = m.sensorWhite > 0f ? Math.log(m.sensorWhite) / Math.log(2) : 0;
         if (style.expected > 0f) {
             // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
-            // its picture may be blown out, and ours need not follow it there.
+            // where its picture is blown out, ours need not follow.
             middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
             double like = style.toneMatch * (stopsOf(middle) - centre);
-            ev = like <= ev ? like : Math.max(ev, Math.min(like, -0.3 - filled));
+            double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
+            ev = Math.min(like, most);
         }
         if (m.sensorWhite > 0f) {
             // What filled the sensor was meant to be bright.
