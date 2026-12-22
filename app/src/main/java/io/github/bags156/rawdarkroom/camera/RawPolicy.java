@@ -66,13 +66,13 @@ final class RawPolicy {
         prefs(context).edit().putString(PATTERN + lens, FilterPattern.name(cfa)).apply();
     }
 
-    /** Whether this camera's ordinary frames were last seen with red and blue exchanged. */
-    static boolean exchanged(Context context, String cameraId) {
-        return prefs(context).getBoolean(EXCHANGED + cameraId, false);
+    /** Whether this lens's ordinary frames were last seen with red and blue exchanged. */
+    static boolean exchanged(Context context, String lens) {
+        return prefs(context).getBoolean(EXCHANGED + lens, false);
     }
 
-    static void setExchanged(Context context, String cameraId, boolean exchanged) {
-        prefs(context).edit().putBoolean(EXCHANGED + cameraId, exchanged).apply();
+    static void setExchanged(Context context, String lens, boolean exchanged) {
+        prefs(context).edit().putBoolean(EXCHANGED + lens, exchanged).apply();
     }
 
     /** Why RAW was not even tried, for the lens test. */

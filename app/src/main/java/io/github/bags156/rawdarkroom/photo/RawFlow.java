@@ -35,16 +35,25 @@ final class RawFlow {
         final RawFlow f = none(w, h);
         rows.each(f.rows, 4, (from, to) -> {
             float[] start = new float[2];
+            boolean fast = Native.ready();
             for (int by = from; by < to; by++) {
                 for (int bx = 0; bx < f.cols; bx++) {
                     int px = Math.min(w - 1, bx * BLOCK + BLOCK / 2);
                     int py = Math.min(h - 1, by * BLOCK + BLOCK / 2);
                     start[0] = blocks.dxAt(px, py);
                     start[1] = blocks.dyAt(px, py);
+                    if (fast) {
+                        f.dx[by * f.cols + bx] = start[0];
+                        f.dy[by * f.cols + bx] = start[1];
+                        continue;
+                    }
                     refine(ref, alt, w, h, px - WINDOW / 2, py - WINDOW / 2, start);
                     f.dx[by * f.cols + bx] = 2f * start[0];
                     f.dy[by * f.cols + bx] = 2f * start[1];
                 }
+            }
+            if (fast) {
+                Native.refine(ref, alt, w, h, f.cols, from, to, f.dx, f.dy);
             }
         });
         return f;

@@ -230,24 +230,25 @@ public final class LensCatalog {
             return;
         }
         Cam main = mainBack;
-        // Wide end: the multi-camera's own range, or a separately listed ultrawide.
-        if (main.zoomMin < 0.95f) {
-            backStops.add(new Stop(main.id, main.zoomMin, main.zoomMin));
-        } else {
-            Cam widest = null;
-            for (Cam c : cams) {
-                if (c.listed && !c.front && c != main && factorOf(c) < 0.8f
-                        && (widest == null || factorOf(c) < factorOf(widest))) {
-                    widest = c;
-                }
-            }
-            if (widest != null && !refused.contains(widest.id)) {
-                float f = ZoomPlan.known(factorOf(widest));
-                plan.add(widest.id, f);
-                backStops.add(new Stop(widest.id, 1f, f));
+        // Wide end: the ultrawide opened by itself if the phone lists it, or else the
+        // multi-camera's own range. On the OnePlus 15 the multi-camera hands out no usable RAW
+        // frames of its ultrawide.
+        Cam widest = null;
+        for (Cam c : cams) {
+            if (c.listed && !c.front && c != main && !c.logical && factorOf(c) < 0.8f
+                    && !refused.contains(c.id)
+                    && (widest == null || factorOf(c) < factorOf(widest))) {
+                widest = c;
             }
         }
-        plan.add(main.id, 1f);
+        if (widest != null) {
+            float f = ZoomPlan.known(factorOf(widest));
+            plan.add(widest.id, f);
+            backStops.add(new Stop(widest.id, 1f, f));
+        } else if (main.zoomMin < 0.95f) {
+            backStops.add(new Stop(main.id, main.zoomMin, main.zoomMin));
+        }
+        plan.add(main.id, widest == null ? Math.min(1f, main.zoomMin) : 1f, 1f);
         backStops.add(new Stop(main.id, 1f, 1f));
         if (main.zoomMax >= 2f) {
             backStops.add(new Stop(main.id, 2f, 2f));

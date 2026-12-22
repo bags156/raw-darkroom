@@ -10,6 +10,8 @@ public final class RawFrame {
     }
 
     final Rows16 data;
+    /** The same rows one after another in memory outside the Java heap, or null. */
+    final java.nio.ByteBuffer memory;
     /** Light gathered compared with a normal frame of the burst: 0.125 = three stops less. */
     final float exposure;
     /**
@@ -20,7 +22,13 @@ public final class RawFrame {
     final float read;
 
     public RawFrame(Rows16 data, float exposure, float shot, float read) {
+        this(data, null, exposure, shot, read);
+    }
+
+    /** @param memory the whole frame, two bytes a pixel in the phone's own byte order */
+    public RawFrame(Rows16 data, java.nio.ByteBuffer memory, float exposure, float shot, float read) {
         this.data = data;
+        this.memory = memory != null && memory.isDirect() ? memory : null;
         this.exposure = exposure;
         this.shot = Math.max(1e-7f, shot);
         this.read = Math.max(1e-9f, read);

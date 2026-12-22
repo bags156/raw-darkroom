@@ -71,7 +71,7 @@ final class RawSetup {
         List<TotalCaptureResult> results = new ArrayList<>();
         List<Double> usual = new ArrayList<>();
         for (RawBurst.Shot s : raw.shots) {
-            TotalCaptureResult r = raw.results.get(s.timestamp);
+            TotalCaptureResult r = raw.resultOf(s);
             if (r == null || light(r) <= 0) {
                 continue;
             }
@@ -82,7 +82,8 @@ final class RawSetup {
             }
         }
         if (usual.isEmpty()) {
-            throw new Unusable(raw.problem != null ? raw.problem : "no RAW frame with its details");
+            throw new Unusable((raw.problem != null ? raw.problem : "no RAW frame with its details")
+                    + " (" + raw.tally() + ")");
         }
         double[] sorted = usual.stream().mapToDouble(Double::doubleValue).sorted().toArray();
         double normal = sorted[sorted.length / 2];
@@ -99,6 +100,7 @@ final class RawSetup {
             double[] noise = noise(r);
             final RawBurst.Shot shot = shots.get(k);
             setup.frames[k] = new RawFrame((y, count, out) -> raw.read(shot, y, count, out),
+                    raw.memory(shot),
                     (float) exposure, (float) noise[0], (float) noise[1]);
         }
         if (first == null) {

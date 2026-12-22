@@ -410,16 +410,23 @@ public final class RawMerger {
         final Merged m = new Merged(ow, oh, new char[ow * oh], new short[(ow / 2) * (oh / 2)],
                 new short[(ow / 2) * (oh / 2)]);
         final double[] sums = new double[4];
-        rows.each((oh + BAND - 1) / BAND, 1, (from, to) -> {
-            for (int b = from; b < to; b++) {
-                double[] s = band(m, b * BAND, Math.min(oh, (b + 1) * BAND));
-                synchronized (sums) {
-                    for (int i = 0; i < 4; i++) {
-                        sums[i] += s[i];
+        final long fast = hand();
+        try {
+            rows.each((oh + BAND - 1) / BAND, 1, (from, to) -> {
+                for (int b = from; b < to; b++) {
+                    double[] s = band(m, b * BAND, Math.min(oh, (b + 1) * BAND), fast);
+                    synchronized (sums) {
+                        for (int i = 0; i < 4; i++) {
+                            sums[i] += s[i];
+                        }
                     }
                 }
+            });
+        } finally {
+            if (fast != 0) {
+                Native.freeBurst(fast);
             }
-        });
+        }
         agreed = sums[0];
         agreedOf = sums[1];
         m.headroom = Math.min(Curves.MAX_LINEAR, gain / shortest);
@@ -432,6 +439,55 @@ public final class RawMerger {
         m.frames = frames.length - m.darkFrames;
         expectNoise(m, sums[3] <= 0 ? 1 : Math.max(1, sums[2] / sums[3]));
         return m;
+    }
+
+    /** Hands everything to the machine code, if it is there; 0 if Java has to do it. */
+    private long hand() {
+        if (!Native.ready()) {
+            return 0;
+        }
+        java.nio.ByteBuffer[] memory = new java.nio.ByteBuffer[frames.length];
+        float[][] moves = new float[2 * frames.length][];
+        int cols = 1;
+        int lines = 1;
+        for (int k = 0; k < frames.length; k++) {
+            memory[k] = frames[k].memory;
+            if (memory[k] == null) {
+                return 0;
+            }
+            if (flows[k] != null) {
+                moves[2 * k] = flows[k].dx;
+                moves[2 * k + 1] = flows[k].dy;
+                cols = flows[k].cols;
+                lines = flows[k].rows;
+            }
+        }
+        int[] ints = new int[9 + 16];
+        int n = 0;
+        for (int v : new int[] {frames.length, own, info.width, info.height, view.width, cols, lines,
+                info.shadingCols, info.shadingRows}) {
+            ints[n++] = v;
+        }
+        int[] cellOf = info.planes();
+        for (int k = 0; k < 4; k++) {
+            ints[n++] = plane[k];
+            ints[n++] = offX[k];
+            ints[n++] = offY[k];
+            ints[n++] = cellOf[k];
+        }
+        java.nio.FloatBuffer f = java.nio.FloatBuffer.allocate(31 + 3 * frames.length);
+        f.put(info.black, 0, 4).put(info.white).put(balance).put(low).put(info.gains, 0, 3);
+        f.put(info.matrix, 0, 9).put(shortest).put(floor).put(share).put(gain);
+        f.put(Curves.encodedStep()).put(Curves.MAX_ENCODED);
+        for (int k = 0; k < frames.length; k++) {
+            f.put(frames[k].exposure).put(shots[k]).put(reads[k]);
+        }
+        float[] flat = new float[WIDTHS * (STEPS + 1) * 3];
+        for (int s = 0; s < WIDTHS; s++) {
+            System.arraycopy(kernel[s], 0, flat, s * (STEPS + 1) * 3, (STEPS + 1) * 3);
+        }
+        return Native.burst(ints, f.array(), memory, moves, flat, info.shading,
+                Curves.encodedTable());
     }
 
     /** Tells the finisher how much noise to expect at most, from the sensor's own noise data. */
@@ -452,7 +508,7 @@ public final class RawMerger {
         }
     }
 
-    private double[] band(Merged m, int from, int to) {
+    private double[] band(Merged m, int from, int to, long fast) {
         final int ow = view.width;
         final int count = to - from;
         final int nodes = ow / NODE + 2;
@@ -476,6 +532,11 @@ public final class RawMerger {
         final int h1 = clamp((int) Math.ceil(highY / 2) + 5, h0 + 1, ch);
         final int hn = h1 - h0;
         final int size = hn * cw;
+        if (fast != 0) {
+            double[] stats = new double[4];
+            Native.band(fast, from, to, mapX, mapY, h0, h1, m.y, m.cb, m.cr, stats);
+            return stats;
+        }
 
         // The most rows any frame can need, so buffers are made once.
         float[] range = new float[2];

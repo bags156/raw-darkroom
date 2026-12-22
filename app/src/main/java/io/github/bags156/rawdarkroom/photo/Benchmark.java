@@ -1,5 +1,12 @@
 package io.github.bags156.rawdarkroom.photo;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,6 +18,9 @@ import java.util.concurrent.Executors;
  * adb shell 'CLASSPATH=$(pm path io.github.bags156.rawdarkroom | cut -d: -f2) \
  *     app_process / io.github.bags156.rawdarkroom.photo.Benchmark'
  * </pre>
+ *
+ * With {@code -Ddarkroom.engine=.../base.apk!/lib/x86_64/libengine.so} before the slash it uses the
+ * native engine, as the app does.
  */
 public final class Benchmark {
 
@@ -69,16 +79,23 @@ public final class Benchmark {
         info.height = h;
         java.util.Arrays.fill(info.black, 64f);
         RawFrame[] frames = new RawFrame[9];
-        for (int k = 0; k < frames.length; k++) {
+        final CharBuffer[] shifted = new CharBuffer[4];
+        ByteBuffer[] memory = new ByteBuffer[4];
+        for (int k = 0; k < 4; k++) {
             // Shifted by whole cells, so that the frames really move.
-            final int shift = 2 * w * (k % 4);
-            frames[k] = new RawFrame((y, n, out) -> {
-                for (int r = 0; r < n; r++) {
-                    int from = (y + r) * w + shift;
-                    System.arraycopy(d, from < d.length ? from : (y + r) * w, out, r * w, w);
-                }
-            }, 1f, 6e-4f, 2e-5f);
+            memory[k] = outside(2L * w * h);
+            shifted[k] = memory[k].asCharBuffer();
+            shifted[k].put(d, 2 * w * k, d.length - 2 * w * k).put(d, 0, 2 * w * k);
         }
+        for (int k = 0; k < frames.length; k++) {
+            final CharBuffer from = shifted[k % 4];
+            frames[k] = new RawFrame((y, n, out) -> {
+                CharBuffer b = from.duplicate();
+                b.position(y * w);
+                b.get(out, 0, n * w);
+            }, memory[k % 4], 1f, 6e-4f, 2e-5f);
+        }
+        System.out.println(Native.ready() ? "with the native engine" : "without the native engine");
         for (int round = 1; round <= 2; round++) {
             long t0 = System.nanoTime();
             Merged m = RawMerger.merge(info, frames, 0, RawView.whole(info), rows).merged;
@@ -95,6 +112,19 @@ public final class Benchmark {
             long t3 = System.nanoTime();
             System.out.println("RAW round " + round + ": 9 frames " + ms(t0, t1) + ", night cleaning "
                     + ms(t1, t2) + ", finish " + ms(t2, t3) + ", total " + ms(t0, t3) + " ms");
+        }
+    }
+
+    /** Memory outside the Java heap, which is small for programs started from a shell. */
+    private static ByteBuffer outside(long bytes) throws IOException {
+        File f = File.createTempFile("darkroom", null, new File(System.getProperty("bench.dir",
+                System.getProperty("java.io.tmpdir"))));
+        try (RandomAccessFile file = new RandomAccessFile(f, "rw")) {
+            file.setLength(bytes);
+            return file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, bytes)
+                    .order(ByteOrder.nativeOrder());
+        } finally {
+            f.delete();
         }
     }
 

@@ -25,6 +25,15 @@ final class Curves {
         }
     }
 
+    /** The table behind {@link #encoded}, its steps per square root of light, and its end. */
+    static float[] encodedTable() {
+        return TO_ENCODED;
+    }
+
+    static float encodedStep() {
+        return ENCODED_STEP;
+    }
+
     private Curves() {
     }
 

@@ -38,6 +38,26 @@ public class ZoomPlanTest {
     }
 
     @Test
+    public void aLensThatCanZoomOutServesAllOfIt() {
+        ZoomPlan p = new ZoomPlan();
+        p.add("0", 0.67f, 1f);
+        p.add("4", 3.5f);
+        assertEquals("0", p.cameraFor(0.67f, "4"));
+        assertEquals("0", p.cameraFor(1.5f, "4"));
+        assertEquals(1f, p.startOf("0"), 0f);
+    }
+
+    @Test
+    public void anUltrawideOfItsOwnServesBelowTheMainLens() {
+        ZoomPlan p = new ZoomPlan();
+        p.add("3", 0.7f);
+        p.add("0", 1f, 1f);
+        assertEquals("3", p.cameraFor(0.7f, "0"));
+        assertEquals("3", p.cameraFor(0.9f, "0"));
+        assertEquals("0", p.cameraFor(1f, "3"));
+    }
+
+    @Test
     public void buttonsUseTheNumbersPeopleKnow() {
         assertEquals(3.5f, ZoomPlan.known(3.39f), 0f);
         assertEquals(3f, ZoomPlan.known(3.08f), 0f);

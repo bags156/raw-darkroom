@@ -485,6 +485,12 @@ public class CameraActivity extends Activity implements CameraController.Callbac
             return;
         }
         pressed = renderer.glimpse();
+        if (pressed != null) {
+            // Something to see at once; the finished photo takes its place.
+            thumbnail.setImageBitmap(Bitmap.createBitmap(pressed.picture(), pressed.width,
+                    pressed.height, Bitmap.Config.ARGB_8888));
+            thumbnail.setImageAlpha(130);
+        }
         controller.capture(deviceOrientation);
         sound.play(MediaActionSound.SHUTTER_CLICK);
         overlay.blink();
@@ -517,10 +523,12 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     public void onSaved(Uri uri, Bitmap thumb) {
         lastPhoto = uri;
         thumbnail.setImageBitmap(thumb);
+        thumbnail.setImageAlpha(255);
     }
 
     @Override
     public void onSaveFailed(String text) {
+        thumbnail.setImageAlpha(255);
         showMessage(text, 4000);
     }
 
