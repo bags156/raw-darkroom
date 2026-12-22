@@ -199,6 +199,10 @@ final class RawSetup {
         if (!isSane(m)) {
             m = level(matrix(r.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)));
             from = "camera";
+            // No real sensor sees colours like a screen: this one was just not filled in.
+            if (isSane(m) && m[0] + m[4] + m[8] < 3.1) {
+                m = null;
+            }
         }
         if (!isSane(m)) {
             throw new Unusable("no usable colour matrix");
@@ -252,19 +256,17 @@ final class RawSetup {
         return m;
     }
 
-    /** Every colour must mostly come from itself, but no real sensor needs no correction. */
+    /** Every colour must mostly come from itself. */
     private static boolean isSane(double[] m) {
         if (m == null) {
             return false;
         }
-        double off = 0;
-        for (int i = 0; i < 9; i++) {
-            if (Double.isNaN(m[i]) || Math.abs(m[i]) > 4) {
+        for (double v : m) {
+            if (Double.isNaN(v) || Math.abs(v) > 4) {
                 return false;
             }
-            off += i % 4 == 0 ? 0 : Math.abs(m[i]);
         }
-        return m[0] > 0.8 && m[4] > 0.8 && m[8] > 0.8 && off > 0.15;
+        return m[0] > 0.8 && m[4] > 0.8 && m[8] > 0.8;
     }
 
     private void shading(CameraCharacteristics c, CaptureResult r) {
