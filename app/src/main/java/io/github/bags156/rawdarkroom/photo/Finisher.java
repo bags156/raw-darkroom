@@ -673,15 +673,19 @@ public final class Finisher {
         double centre = 0.35 * mean + 0.65 * p50;
         double night = style.night;
         double middle = MID_DAY + (MID_NIGHT - MID_DAY) * night;
-        if (style.expected > 0f) {
-            // Snow should be bright and a stage dark; the phone's exposure meter knows which.
-            middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
-        }
         double ev = style.toneMatch * (stopsOf(middle) - centre);
+        // What just filled the sensor becomes this bright, in stops, if nothing else changes.
+        double filled = m.sensorWhite > 0f ? Math.log(m.sensorWhite) / Math.log(2) : 0;
+        if (style.expected > 0f) {
+            // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
+            // its picture may be blown out, and ours need not follow it there.
+            middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
+            double like = style.toneMatch * (stopsOf(middle) - centre);
+            ev = like <= ev ? like : Math.max(ev, Math.min(like, -0.3 - filled));
+        }
         if (m.sensorWhite > 0f) {
             // What filled the sensor was meant to be bright.
-            double least = 0.6 * (1.0 - 0.75 * night);
-            ev = Math.max(ev, Math.log(least / m.sensorWhite) / Math.log(2));
+            ev = Math.max(ev, Math.log(0.6 * (1.0 - 0.75 * night)) / Math.log(2) - filled);
         }
         ev = Math.max(-1.2, Math.min(style.toneMatch > 0.6f ? 3.5 : 0.8, ev));
         if (faceShare > 0.002f) {
