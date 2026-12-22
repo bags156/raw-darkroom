@@ -4,7 +4,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import io.github.bags156.rawdarkroom.core.Lut3D;
-import io.github.bags156.rawdarkroom.core.NaturalColour;
 
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -88,7 +87,7 @@ public class PhotoEngineTest {
 
     private static Style natural() {
         Style s = new Style();
-        s.look = NaturalColour.buildForCamera(1f);
+        s.look = new NaturalLook(NaturalLook.Source.PHONE, 1f);
         return s;
     }
 

@@ -19,14 +19,15 @@ import io.github.bags156.rawdarkroom.Media;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.core.Lut3D;
-import io.github.bags156.rawdarkroom.core.NaturalColour;
 import io.github.bags156.rawdarkroom.photo.BurstMerger;
 import io.github.bags156.rawdarkroom.photo.Finisher;
 import io.github.bags156.rawdarkroom.photo.Frame;
 import io.github.bags156.rawdarkroom.photo.Merged;
+import io.github.bags156.rawdarkroom.photo.NaturalLook;
 import io.github.bags156.rawdarkroom.photo.Plain;
 import io.github.bags156.rawdarkroom.photo.PreviewLook;
 import io.github.bags156.rawdarkroom.photo.Rows;
+import io.github.bags156.rawdarkroom.photo.Scene;
 import io.github.bags156.rawdarkroom.photo.Style;
 
 import java.io.ByteArrayInputStream;
@@ -105,11 +106,7 @@ public final class CaptureSaver {
 
     /** How photos are finished: with the Natural look at a strength, or without it. */
     private static Style style(boolean look, float strength) {
-        Style s = new Style();
-        if (look && strength > 0f) {
-            s.look = NaturalColour.buildForCamera(strength);
-        }
-        return s;
+        return Style.camera(NaturalLook.Source.PHONE, look, strength);
     }
 
     /** A table that makes the viewfinder look like the finished photo. */
@@ -222,7 +219,7 @@ public final class CaptureSaver {
         } catch (RuntimeException | OutOfMemoryError e) {
             // Never lose the photo: save the best frame with the colour look alone.
             Log.e(TAG, "full processing failed", e);
-            photo = plain(burst, style.look);
+            photo = plain(burst, usual(style));
             how = "Saved a single frame: " + reason(e);
         }
         try {
@@ -271,6 +268,11 @@ public final class CaptureSaver {
         }
         result[0] = r;
         return out;
+    }
+
+    /** The style's look as set for an ordinary scene, or null. */
+    private static Lut3D usual(Style style) {
+        return style.look == null ? null : style.look.forScene(new Scene());
     }
 
     private static Bitmap plain(Burst burst, Lut3D look) throws InterruptedException {
@@ -372,7 +374,7 @@ public final class CaptureSaver {
             Log.e(TAG, "full processing failed", e);
             photo = source;
             if (style.look != null) {
-                Converter.apply(source, style.look);
+                Converter.apply(source, usual(style));
             }
             how = "Saved a single frame: " + reason(e);
         }

@@ -1,5 +1,7 @@
 package io.github.bags156.rawdarkroom.photo;
 
+import io.github.bags156.rawdarkroom.core.Lut3D;
+
 import java.util.Arrays;
 
 /**
@@ -36,6 +38,8 @@ public final class Finisher {
         public float white;
         public float black;
         public float noise;
+        /** What the colour look was set for, or null without one. */
+        public Scene scene;
     }
 
     private static final int CELL = 8;
@@ -93,6 +97,10 @@ public final class Finisher {
     /** Output stops for a base brightness in stops. */
     private float[] tone;
     private float exposure = 1f;
+    /** The colour look for this scene, or null. */
+    private Lut3D look;
+    /** How much each 8x8 cell belongs to a face, 0..1; null without faces. */
+    private float[] faceMap;
 
     private Finisher(Merged m, Style style, Rows rows) {
         this.m = m;
@@ -635,12 +643,17 @@ public final class Finisher {
         float p50 = percentile(sorted, 0.50);
         float p997 = percentile(sorted, 0.997);
 
+        final float faceShare = mapFaces();
+
         // Exposure: part of the way to a mid-grey average, so night stays night, and never so
         // far that a large bright area (a pale wall, the sky) washes out.
         double centre = 0.5 * mean + 0.5 * p50;
         double ev = 0.34 * (-2.45 - centre);
         double room = -0.95 - percentile(sorted, 0.84);
         ev = Math.max(-0.35, Math.min(0.7, Math.min(ev, Math.max(0, room))));
+        if (faceShare > 0.002f) {
+            ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
+        }
         exposure = (float) Math.pow(2, ev);
         double white = Math.max(1.0, Math.min(Curves.MAX_LINEAR, Math.pow(2, p997 + ev) * 1.06));
         // Lift shadows where the scene really has more range than a screen: dark areas next to a
@@ -651,6 +664,17 @@ public final class Finisher {
         result.exposureStops = (float) ev;
         result.shadowLift = (float) lift;
         result.white = (float) white;
+
+        if (style.look != null) {
+            Scene scene = new Scene();
+            scene.key = (float) (centre + ev);
+            scene.range = percentile(sorted, 0.95) - Math.max(-10f, percentile(sorted, 0.08));
+            scene.colourfulness = colourfulness();
+            scene.night = style.night;
+            scene.faces = faceShare;
+            look = style.look.forScene(scene);
+            result.scene = scene;
+        }
 
         // Black point: haze and flare leave the darkest parts grey. Judged after the lift.
         double[] curve = new double[LOG_N + 2];
@@ -692,6 +716,77 @@ public final class Finisher {
         mapB = new float[size];
         box(a, mapA, gw, gh, radius);
         box(b, mapB, gw, gh, radius);
+    }
+
+    /** Marks faces softly on the cell grid. Returns their share of the picture. */
+    private float mapFaces() {
+        if (style.faces == null || style.faces.length == 0) {
+            return 0f;
+        }
+        faceMap = new float[gw * gh];
+        double sum = 0;
+        for (float[] f : style.faces) {
+            float cx = (f[0] + f[2]) * 0.5f * gw;
+            float cy = (f[1] + f[3]) * 0.5f * gh;
+            float rx = Math.max(1f, (f[2] - f[0]) * 0.62f * gw);
+            float ry = Math.max(1f, (f[3] - f[1]) * 0.62f * gh);
+            for (int y = Math.max(0, (int) (cy - ry)); y < Math.min(gh, cy + ry + 1); y++) {
+                for (int x = Math.max(0, (int) (cx - rx)); x < Math.min(gw, cx + rx + 1); x++) {
+                    float dx = (x + 0.5f - cx) / rx;
+                    float dy = (y + 0.5f - cy) / ry;
+                    float t = 1f - NaturalLook.step(0.55f, 1f, (float) Math.sqrt(dx * dx + dy * dy));
+                    int i = y * gw + x;
+                    if (t > faceMap[i]) {
+                        sum += t - faceMap[i];
+                        faceMap[i] = t;
+                    }
+                }
+            }
+        }
+        return (float) (sum / (gw * gh));
+    }
+
+    /**
+     * How far to move exposure for the faces, in stops. Faces between deep and pale skin tones in
+     * good light are left as they are; only ones lost in shadow or glare pull on the exposure.
+     */
+    private double faceExposure(float[] cells, double ev) {
+        double sum = 0;
+        double weight = 0;
+        for (int i = 0; i < cells.length; i++) {
+            if (faceMap[i] > 0.5f) {
+                sum += Math.max(-9f, cells[i]) * faceMap[i];
+                weight += faceMap[i];
+            }
+        }
+        if (weight <= 0) {
+            return 0;
+        }
+        double face = sum / weight + ev;
+        if (face < -3.2) {
+            return Math.min(0.5, 0.5 * (-3.2 - face));
+        }
+        return face > -1.0 ? Math.max(-0.4, 0.6 * (-1.0 - face)) : 0;
+    }
+
+    /** Average purity of colour over the parts bright enough to show it. */
+    private float colourfulness() {
+        double sum = 0;
+        int n = 0;
+        int step = Math.max(1, ch / 200);
+        for (int r = step / 2; r < ch; r += step) {
+            for (int x = step / 2; x < cw; x += step) {
+                float y = m.y[2 * r * w + 2 * x] * (1f / Merged.SCALE);
+                if (y < 30f || y > 250f) {
+                    continue;
+                }
+                float b = cb[r * cw + x] * (1f / Merged.SCALE);
+                float d = cr[r * cw + x] * (1f / Merged.SCALE);
+                sum += Math.sqrt(b * b + d * d) / y;
+                n++;
+            }
+        }
+        return n == 0 ? 0f : (float) (sum / n);
     }
 
     /** Linear light in (after exposure), linear light out, 0..1. Rising throughout. */
@@ -827,6 +922,7 @@ public final class Finisher {
                     int o = (r + from - top) * w;
                     int s = r * w;
                     int q = (r + 1) * w;
+                    int fr = faceMap == null ? -1 : Math.min(gh - 1, (from + r) / CELL) * gw;
                     for (int x = 0; x < w; x++) {
                         int level = (int) b[o + x];
                         float t = lim[level >= LEVELS ? LEVELS - 1 : (level < 0 ? 0 : level)];
@@ -837,7 +933,9 @@ public final class Finisher {
                             float edge = v * es;
                             // Only detail that is clearly there gets the full boost.
                             float keep = 1f - t / near;
-                            detail[s + x] += v * keep * (1f + up * keep * keep / (1f + edge * edge));
+                            // Skin is shown as it is: no extra bite for pores and lines.
+                            float lift = fr < 0 ? up : up * (1f - 0.6f * faceMap[fr + x / CELL]);
+                            detail[s + x] += v * keep * (1f + lift * keep * keep / (1f + edge * edge));
                         }
                     }
                 }
@@ -896,7 +994,12 @@ public final class Finisher {
                     float base = ga * (area > -11f ? area : -11f) + gb;
                     float local = stops - base;
                     // Contrast within the area; very dark specks are not pushed into black.
-                    float shaped = local * style.clarity;
+                    float clarity = style.clarity;
+                    if (faceMap != null) {
+                        clarity -= (clarity - 1f) * 0.6f
+                                * faceMap[Math.min(gh - 1, row / CELL) * gw + x / CELL];
+                    }
+                    float shaped = local * clarity;
                     if (shaped < -3f) {
                         shaped = -3f + (shaped + 3f) * 0.6f;
                     }
@@ -916,11 +1019,11 @@ public final class Finisher {
                     float er = Curves.encoded(rgb[0]);
                     float eg = Curves.encoded(rgb[1]);
                     float eb = Curves.encoded(rgb[2]);
-                    if (style.look != null) {
+                    if (look != null) {
                         rgb[0] = er;
                         rgb[1] = eg;
                         rgb[2] = eb;
-                        style.look.sample(rgb);
+                        look.sample(rgb);
                         er = rgb[0];
                         eg = rgb[1];
                         eb = rgb[2];

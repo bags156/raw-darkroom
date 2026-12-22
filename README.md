@@ -16,7 +16,7 @@ phones.
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.4. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+**Status: v0.5. The photo engine is unit-tested and was tuned on real handheld phone bursts and
 bracketed photos. Taking, processing and saving photos is tested on an Android emulator with
 virtual cameras. It has not been measured or tuned on a OnePlus 15 yet.** See "Known limits".
 
@@ -67,8 +67,9 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
    bright ones by region, but only as far as the scene needs it.
-5. **Colour and HDR.** Contrast, colour and the Natural look, then an Ultra HDR gain map, so real
-   highlights glow on an HDR screen (Android 14 and later).
+5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light, gentler in harsh
+   light, calmer where colours are already vivid), then an Ultra HDR gain map, so real highlights
+   glow on an HDR screen (Android 14 and later).
 
 This happens in the background, so you can take the next photo meanwhile; an arc circles the
 shutter until it is done. The lens test shows how long your last photo took. If anything goes wrong, the best single frame is saved instead.
@@ -111,7 +112,17 @@ How it works: the job never runs on a schedule. Android wakes it when the photo 
 it waits until the camera has finished writing the photo (8 seconds without changes), converts
 it, and goes back to sleep. There is no notification and no always-running service.
 
-## What Natural Colour does
+## The camera's look
+
+The camera renders colour the way film does (`core/FilmLook.java`): a contrast curve acts mostly
+on red, green and blue separately. Shadows deepen, middle tones get richer, highlights fade to
+white, and skin and reds lean slightly towards gold. Greens get deeper but stay green, blues do
+not turn purple, and greys stay exactly grey.
+
+It is this project's own look, tuned by eye and against published descriptions of cameras known
+for natural colour. It contains no data from Hasselblad, OPPO or OnePlus.
+
+## What Natural Colour does to stock-camera photos
 
 Everything happens in a perceptual colour space (Oklab), baked into a 3D lookup table:
 
@@ -119,8 +130,8 @@ Everything happens in a perceptual colour space (Oklab), baked into a 3D lookup 
 |---|---|
 | Reds | slightly calmer, a touch less crimson |
 | Skin and orange | hues gathered gently together, a little lighter |
-| Yellows | slightly golden, a little calmer |
-| Greens | noticeably quieter, nudged towards olive, a little deeper |
+| Yellows | a little calmer |
+| Greens | quieter, a little deeper |
 | Cyans | calmer, nudged towards blue |
 | Blues | deeper skies |
 | Purples, magentas | calmer |
@@ -234,6 +245,7 @@ The RAW darkroom:
 - `core/LocalMap.java`: the blurred brightness map behind regional shadows and highlights.
 - `core/AutoTune.java`: the on-device analysis that proposes slider values.
 - `core/NaturalColour.java`: the Natural Colour look, baked into a table. Pure Java, unit-tested.
+- `core/FilmLook.java`: the camera's colour look. Pure Java, unit-tested.
 - `core/Lut3D.java`: the 3D lookup table with tetrahedral interpolation.
 - `auto/AutoConvert.java`: the background job (JobScheduler, triggered by new photos).
 - `auto/Scanner.java`: finds new camera photos and converts the ones not handled yet.
