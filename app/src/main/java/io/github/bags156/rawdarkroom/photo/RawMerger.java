@@ -49,6 +49,10 @@ public final class RawMerger {
     /** White balance of the four planes. */
     private final float[] balance = new float[4];
     private float floor;
+    /** How evenly the colours share in fine detail: 0 for equal parts, large for by weight. */
+    private final float share;
+    /** The same in each plane, so that grey is grey there too before white balance. */
+    private final float[] low = new float[4];
     private float gain = 1f;
     private float corrected = 1f;
     /** Noise of each frame at the reference's scale: see {@link RawFrame}. */
@@ -75,6 +79,7 @@ public final class RawMerger {
             reads[k] = frames[k].read / (frames[k].exposure * frames[k].exposure);
         }
         own = reference;
+        share = 0.12f + 0.6f * (float) Math.max(0, Math.min(1, 2 - view.scale()));
         // More frames mean readings in more places, so each may keep more to its own spot.
         int usual = 0;
         for (RawFrame f : frames) {
@@ -127,6 +132,9 @@ public final class RawMerger {
         m.align();
         m.checkNoise();
         m.floor = 2f * (float) Math.sqrt(m.reads[reference]) + 1e-4f;
+        for (int c = 0; c < 4; c++) {
+            m.low[c] = m.floor / Math.max(0.3f, m.balance[c]);
+        }
         Outcome o = new Outcome();
         o.merged = m.develop();
         o.agreement = m.agreedOf <= 0 ? 0f : (float) (m.agreed / m.agreedOf);
@@ -581,8 +589,8 @@ public final class RawMerger {
         final byte[] width = widths(base, den, hn);
 
         // 2. Full-size detail, relative to that colour.
-        final float[] sum = new float[ow * count];
-        final float[] weight = new float[ow * count];
+        final float[] sum = new float[ow * count * 4];
+        final float[] weight = new float[ow * count * 4];
         float[] value = new float[store.length];
         float[] worth = new float[store.length];
         for (int k = 0; k < frames.length; k++) {
@@ -666,7 +674,7 @@ public final class RawMerger {
             float[] p = base[c];
             float[] share = new float[size];
             for (int i = 0; i < size; i++) {
-                share[i] = (Math.max(0f, p[i]) + floor) / green[i];
+                share[i] = (Math.max(0f, p[i]) + low[c]) / green[i];
             }
             for (int r = 1; r < hn - 1; r++) {
                 for (int x = 1; x < cw - 1; x++) {
@@ -682,7 +690,7 @@ public final class RawMerger {
                         near[n++] = share[j];
                         near[n++] = share[j + 1];
                     }
-                    float want = median(near) * green[o] - floor;
+                    float want = median(near) * green[o] - low[c];
                     p[o] += (want - p[o]) * Math.min(1f, busy);
                 }
             }
@@ -959,6 +967,8 @@ public final class RawMerger {
             int cell = (y & 1) << 1;
             float[] even = base[plane[cell]];
             float[] odd = base[plane[cell + 1]];
+            float lowEven = low[plane[cell]];
+            float lowOdd = low[plane[cell + 1]];
             int o = r * w;
             for (int start = 0; start < w; start += 2 * NODE) {
                 int end = Math.min(w, start + 2 * NODE);
@@ -1012,9 +1022,10 @@ public final class RawMerger {
                     if (left < 1f) {
                         wt *= left;
                     }
-                    wt *= (c + floor) / (shot * c + read);
-                    value[o + x] = wt * (v + floor);
-                    worth[o + x] = wt * (c + floor);
+                    float lo = (x & 1) == 0 ? lowEven : lowOdd;
+                    wt *= (c + lo) / (shot * c + read);
+                    value[o + x] = wt * (v + lo);
+                    worth[o + x] = wt * (c + lo);
                 }
             }
         }
@@ -1085,19 +1096,25 @@ public final class RawMerger {
                     float k1 = k[kx + 1];
                     float k2 = k[kx + 2];
                     int i = (iy - 1) * w + ix;
-                    float q = k[ky];
-                    float v = q * (k0 * value[i - 1] + k1 * value[i] + k2 * value[i + 1]);
-                    float g = q * (k0 * worth[i - 1] + k1 * worth[i] + k2 * worth[i + 1]);
-                    i += w;
-                    q = k[ky + 1];
-                    v += q * (k0 * value[i - 1] + k1 * value[i] + k2 * value[i + 1]);
-                    g += q * (k0 * worth[i - 1] + k1 * worth[i] + k2 * worth[i + 1]);
-                    i += w;
-                    q = k[ky + 2];
-                    v += q * (k0 * value[i - 1] + k1 * value[i] + k2 * value[i + 1]);
-                    g += q * (k0 * worth[i - 1] + k1 * worth[i] + k2 * worth[i + 1]);
-                    sum[r * ow + x] += v;
-                    weight[r * ow + x] += g;
+                    float up = k[ky];
+                    float on = k[ky + 1];
+                    float down = k[ky + 2];
+                    int u = i;
+                    int c = i + w;
+                    int d = c + w;
+                    // The four places of a 2x2 cell see different colours; keep them apart.
+                    int own = (r * ow + x) * 4;
+                    int cell = ((iy + s.top) & 1) << 1 | (ix & 1);
+                    sum[own + cell] += on * k1 * value[c];
+                    weight[own + cell] += on * k1 * worth[c];
+                    sum[own + (cell ^ 1)] += on * (k0 * value[c - 1] + k2 * value[c + 1]);
+                    weight[own + (cell ^ 1)] += on * (k0 * worth[c - 1] + k2 * worth[c + 1]);
+                    sum[own + (cell ^ 2)] += k1 * (up * value[u] + down * value[d]);
+                    weight[own + (cell ^ 2)] += k1 * (up * worth[u] + down * worth[d]);
+                    sum[own + (cell ^ 3)] += up * (k0 * value[u - 1] + k2 * value[u + 1])
+                            + down * (k0 * value[d - 1] + k2 * value[d + 1]);
+                    weight[own + (cell ^ 3)] += up * (k0 * worth[u - 1] + k2 * worth[u + 1])
+                            + down * (k0 * worth[d - 1] + k2 * worth[d + 1]);
                 }
             }
         }
@@ -1144,7 +1161,25 @@ public final class RawMerger {
                     float fx = gx - x0;
                     float fy = gy - y0;
                     int o = r * ow + x;
-                    float ratio = weight[o] > 0f ? sum[o] / weight[o] : 1f;
+                    // Each colour has its own idea of the detail at a coloured edge. If the nearest
+                    // reading decided alone, that edge would look like a zip fastener.
+                    float all = weight[4 * o] + weight[4 * o + 1] + weight[4 * o + 2]
+                            + weight[4 * o + 3];
+                    float ratio = 1f;
+                    if (all > 0f) {
+                        float up = 0f;
+                        float down = 0f;
+                        float some = share * all;
+                        for (int p = 0; p < 4; p++) {
+                            float g = weight[4 * o + p];
+                            if (g > 0f) {
+                                float say = g / (g + some);
+                                up += say * sum[4 * o + p] / g;
+                                down += say;
+                            }
+                        }
+                        ratio = up / down;
+                    }
                     ratio = ratio < 0f ? 0f : (ratio > 12f ? 12f : ratio);
                     float peak = 0f;
                     float filling = 0f;
@@ -1154,7 +1189,7 @@ public final class RawMerger {
                                 + (q[j] + (q[j + x1] - q[j]) * fx) * fy;
                         peak = v > peak ? v : peak;
                         filling += p == 1 || p == 2 ? 0.5f * v : 0f;
-                        c[p] = ((v + floor) * ratio - floor) * (near[p] + (far[p] - near[p]) * t);
+                        c[p] = ((v + low[p]) * ratio - low[p]) * (near[p] + (far[p] - near[p]) * t);
                     }
                     float red = c[0] * info.gains[0];
                     float green = 0.5f * (c[1] + c[2]) * info.gains[1];

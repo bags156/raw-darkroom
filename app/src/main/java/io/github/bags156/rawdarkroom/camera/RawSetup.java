@@ -16,10 +16,12 @@ import android.util.Rational;
 import android.util.SizeF;
 
 import io.github.bags156.rawdarkroom.photo.Falloff;
+import io.github.bags156.rawdarkroom.photo.LightColour;
 import io.github.bags156.rawdarkroom.photo.RawColour;
 import io.github.bags156.rawdarkroom.photo.RawFrame;
 import io.github.bags156.rawdarkroom.photo.RawInfo;
 import io.github.bags156.rawdarkroom.photo.RawMerger;
+import io.github.bags156.rawdarkroom.photo.RawStamp;
 import io.github.bags156.rawdarkroom.photo.RawView;
 import io.github.bags156.rawdarkroom.photo.SameScene;
 
@@ -91,10 +93,13 @@ final class RawSetup {
             throw new Unusable("RAW exposures do not match");
         }
         setup.describe(context, burst, raw, first);
+        RawStamp stamp = new RawStamp(setup.info,
+                setup.frames[RawMerger.sharpest(setup.info, setup.frames)], setup.shown);
+        float[] light = LightColour.match(setup.info, stamp, phone);
+        setup.notes += String.format(Locale.US, ", light ×%.2f/%.2f", light[0], light[1]);
         if (setup.findFalloff) {
-            RawFrame frame = setup.frames[RawMerger.sharpest(setup.info, setup.frames)];
             setup.notes += String.format(Locale.US, ", corners ×%.2f found",
-                    Falloff.fit(setup.info, frame, phone, setup.shown));
+                    Falloff.fit(setup.info, stamp, phone));
         }
         return setup;
     }

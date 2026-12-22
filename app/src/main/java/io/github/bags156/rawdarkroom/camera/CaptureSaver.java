@@ -247,8 +247,9 @@ public final class CaptureSaver {
         }
         try {
             final Bitmap b = photo;
+            final String details = how;
             Uri uri = Media.saveJpeg(app.getContentResolver(), b, name(burst.time), burst.time,
-                    JPEG_QUALITY, CAMERA_PATH, target -> tag(target, burst));
+                    JPEG_QUALITY, CAMERA_PATH, target -> tag(target, burst, details));
             report(app, how);
             return new Saved(uri, thumbnail(b));
         } finally {
@@ -522,7 +523,8 @@ public final class CaptureSaver {
                 Math.max(1, Math.round(photo.getHeight() * k)), true);
     }
 
-    private static void tag(ExifInterface e, Burst b) {
+    /** @param how what the photo engine did, kept with the photo so that it can be looked into later */
+    private static void tag(ExifInterface e, Burst b, String how) {
         String taken = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(new Date(b.time));
         String offset = new SimpleDateFormat("XXX", Locale.US).format(new Date(b.time));
         e.setAttribute(ExifInterface.TAG_DATETIME, taken);
@@ -546,6 +548,11 @@ public final class CaptureSaver {
             e.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, Math.round(b.focal * 1000f) + "/1000");
         }
         e.setAttribute(ExifInterface.TAG_FLASH, b.flash ? "1" : "0");
+        if (b.zoom > 0f) {
+            e.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, Math.round(b.zoom * 100f) + "/100");
+        }
+        e.setAttribute(ExifInterface.TAG_USER_COMMENT, how.replace('×', 'x').replace('–', '-')
+                .replaceAll("[^\\x20-\\x7E\n]", "?"));
     }
 
     private static String describe(Burst b, Merged m, Finisher.Result r, long mergeMs, long finishMs) {
