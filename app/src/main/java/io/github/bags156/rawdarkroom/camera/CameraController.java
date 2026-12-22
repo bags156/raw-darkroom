@@ -420,6 +420,13 @@ public final class CameraController {
             frameSize = null;
         }
         rawSize = rawSize(c, map);
+        // Much smaller RAW frames than photos are binned ones, for previews.
+        if (rawSize != null && area(rawSize) < area(jpegSize) * 6 / 10) {
+            rawSize = null;
+        }
+        if (rawSize == null) {
+            RawPolicy.note(context, cameraId, "offers no RAW");
+        }
         if (rawSize != null && !RawPolicy.allows(context, cameraId)) {
             rawSize = null;
         }
@@ -492,7 +499,7 @@ public final class CameraController {
                 best = s;
             }
         }
-        return best != null && area(best) >= 3_000_000L ? best : null;
+        return best;
     }
 
     private boolean hasRaw() {
@@ -606,6 +613,10 @@ public final class CameraController {
             return false;
         }
         refused.add(info.id + ":" + mode);
+        if (hasRaw()) {
+            RawPolicy.note(context, info.id, mode == RAW_AND_FRAMES
+                    ? "RAW next to full-size frames refused" : "RAW next to photos refused");
+        }
         mode = nextMode(info.id, mode + 1);
         closeReaders();
         openReader();
@@ -988,7 +999,12 @@ public final class CameraController {
         context.getSystemService(ActivityManager.class).getMemoryInfo(memory);
         long spare = memory.availMem - memory.threshold - 700_000_000L;
         long room = spare / RawBurst.bytes(rawSize) - RAW_DARK_FRAMES - longFrames();
-        return room < 4 ? 0 : (int) Math.min(n, room);
+        if (room < 4) {
+            RawPolicy.note(context, info.id, "too little memory ("
+                    + (memory.availMem >> 20) + " MB free)");
+            return 0;
+        }
+        return (int) Math.min(n, room);
     }
 
     private int longFrames() {

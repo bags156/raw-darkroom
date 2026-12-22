@@ -16,6 +16,7 @@ final class RawPolicy {
     private static final String KEY_WANTED = "raw_wanted";
     private static final String KEY_VERSION = "raw_version";
     private static final String LENS = "raw_lens_";
+    private static final String NOTE = "raw_note_";
     /** One bad photo can be bad luck; two in a row are not. */
     private static final int STRIKES = 2;
 
@@ -52,6 +53,11 @@ final class RawPolicy {
         p.edit().putString(LENS + lens, word + why).apply();
     }
 
+    /** Why RAW was not even tried, for the lens test. */
+    static void note(Context context, String cameraId, String why) {
+        prefs(context).edit().putString(NOTE + cameraId, why).apply();
+    }
+
     /** One line per lens, for the lens test. */
     static String describe(Context context) {
         if (!isWanted(context)) {
@@ -59,9 +65,9 @@ final class RawPolicy {
         }
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, ?> e : prefs(context).getAll().entrySet()) {
-            if (e.getKey().startsWith(LENS)) {
+            if (e.getKey().startsWith(LENS) || e.getKey().startsWith(NOTE)) {
                 sb.append(sb.length() == 0 ? "" : "\n").append("camera ")
-                        .append(e.getKey().substring(LENS.length())).append(' ').append(e.getValue());
+                        .append(e.getKey().substring(LENS.length())).append(": ").append(e.getValue());
             }
         }
         return sb.length() == 0 ? "not tried yet" : sb.toString();
@@ -85,7 +91,7 @@ final class RawPolicy {
     private static SharedPreferences.Editor clear(SharedPreferences p) {
         SharedPreferences.Editor e = p.edit();
         for (String key : p.getAll().keySet()) {
-            if (key.startsWith(LENS)) {
+            if (key.startsWith(LENS) || key.startsWith(NOTE)) {
                 e.remove(key);
             }
         }
