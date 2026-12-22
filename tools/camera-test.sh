@@ -124,6 +124,7 @@ fi
 adb shell am force-stop "$PKG"
 echo "--- engine speed, fresh install"
 BENCH="APK=\$(pm path $PKG | cut -d: -f2); CLASSPATH=\$APK app_process \
+  -Dbench.dir=/data/local/tmp \
   -Ddarkroom.engine=\$APK!/lib/\$(getprop ro.product.cpu.abi)/libengine.so / $PKG.photo.Benchmark"
 adb shell "$BENCH"
 echo "--- engine speed, compiled ahead"
@@ -131,7 +132,7 @@ adb shell cmd package compile -m speed -f "$PKG"
 adb shell "$BENCH"
 adb logcat -d > "$OUT/log.txt"
 echo "--- app log"
-grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tail -60
+grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tail -150
 if grep -q "FATAL EXCEPTION" "$OUT/log.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/log.txt" | grep -q "$PKG"; then
   fail "the app crashed"
 fi

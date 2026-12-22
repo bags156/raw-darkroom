@@ -723,7 +723,8 @@ public final class Finisher {
         if (style.expected > 0f) {
             // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
             // where its picture is blown out, ours need not follow.
-            middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
+            // In lamp light it knows best how dark a room should look.
+            middle += (0.6 + 0.35 * style.dim) * (Math.max(40, Math.min(200, style.expected)) - middle);
             double like = style.toneMatch * (stopsOf(middle) - centre);
             double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
             ev = Math.min(like, most);
@@ -757,6 +758,7 @@ public final class Finisher {
             scene.range = percentile(sorted, 0.95) - Math.max(-10f, percentile(sorted, 0.08));
             scene.colourfulness = colourfulness();
             scene.night = style.night;
+            scene.dim = style.dim;
             scene.faces = faceShare;
             look = style.look.forScene(scene);
             result.scene = scene;

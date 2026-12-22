@@ -244,7 +244,7 @@ public final class CaptureSaver {
                 long mergedAt = SystemClock.elapsedRealtime();
                 Finisher.Result[] result = new Finisher.Result[1];
                 style.night = burst.night();
-                style.dim = burst.dim();
+                style.expectLampLight(burst.dim());
                 style.expectSpecks(burst.specks());
                 style.faces = burst.faces;
                 photo = finish(merged, style, burst.rotation, result);
@@ -333,7 +333,7 @@ public final class CaptureSaver {
             }
         }
         style.night = burst.night();
-        style.dim = burst.dim();
+        style.expectLampLight(burst.dim());
         style.faces = burst.faces;
         Finisher.Result[] result = new Finisher.Result[1];
         Developed d = new Developed();

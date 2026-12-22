@@ -54,6 +54,21 @@ public final class Style {
     public float hdrStops = 1.5f;
 
     /**
+     * Prepares for lamp light: {@code how} is 0 in daylight to 1. Rooms look right with calm
+     * colours and open shadows; the bite that suits a landscape makes them harsh.
+     */
+    public void expectLampLight(float how) {
+        dim = how;
+        float k = 0.55f * how;
+        detailFine -= k * (detailFine - 1f);
+        detailMedium -= k * (detailMedium - 1f);
+        detailCoarse -= k * (detailCoarse - 1f);
+        clarity -= k * (clarity - 1f);
+        saturation *= 1f - 0.14f * how;
+        vibrance *= 1f - how;
+    }
+
+    /**
      * Prepares for ordinary frames taken with the sensor turned up: {@code how} is 0 to 1. What
      * the phone's own smoothing left at edges is as much noise as detail, so it is not sharpened
      * as much.

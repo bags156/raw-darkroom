@@ -1,8 +1,12 @@
 package io.github.bags156.rawdarkroom.photo;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.CharBuffer;
+import java.nio.channels.FileChannel;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -79,7 +83,7 @@ public final class Benchmark {
         ByteBuffer[] memory = new ByteBuffer[4];
         for (int k = 0; k < 4; k++) {
             // Shifted by whole cells, so that the frames really move.
-            memory[k] = ByteBuffer.allocateDirect(2 * w * h).order(ByteOrder.nativeOrder());
+            memory[k] = outside(2L * w * h);
             shifted[k] = memory[k].asCharBuffer();
             shifted[k].put(d, 2 * w * k, d.length - 2 * w * k).put(d, 0, 2 * w * k);
         }
@@ -108,6 +112,19 @@ public final class Benchmark {
             long t3 = System.nanoTime();
             System.out.println("RAW round " + round + ": 9 frames " + ms(t0, t1) + ", night cleaning "
                     + ms(t1, t2) + ", finish " + ms(t2, t3) + ", total " + ms(t0, t3) + " ms");
+        }
+    }
+
+    /** Memory outside the Java heap, which is small for programs started from a shell. */
+    private static ByteBuffer outside(long bytes) throws IOException {
+        File f = File.createTempFile("darkroom", null, new File(System.getProperty("bench.dir",
+                System.getProperty("java.io.tmpdir"))));
+        try (RandomAccessFile file = new RandomAccessFile(f, "rw")) {
+            file.setLength(bytes);
+            return file.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, bytes)
+                    .order(ByteOrder.nativeOrder());
+        } finally {
+            f.delete();
         }
     }
 

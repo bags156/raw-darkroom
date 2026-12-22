@@ -100,7 +100,7 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
    bright ones by region, but only as far as the scene needs it.
 5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
-   gentler in harsh light, calmer where colours are already vivid), then an Ultra HDR gain map, so
+   gentler in harsh light, calmer in lamp light and where colours are already vivid), then an Ultra HDR gain map, so
    real highlights glow on an HDR screen (Android 14 and later).
 
 The slow steps of the RAW path run in machine code (`app/src/main/cpp`), several times faster than

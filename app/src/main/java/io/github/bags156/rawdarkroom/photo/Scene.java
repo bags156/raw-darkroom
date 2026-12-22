@@ -10,6 +10,8 @@ public final class Scene {
     public float colourfulness = 0.18f;
     /** 0 in daylight to 1 at night, judged by how much light the camera needed. */
     public float night;
+    /** 0 in daylight to 1 in lamp light. */
+    public float dim;
     /** Share of the picture taken up by faces, 0..1. */
     public float faces;
 }
