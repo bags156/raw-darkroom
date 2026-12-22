@@ -11,7 +11,7 @@ public final class Scene {
     /** 0 in daylight to 1 at night, judged by how much light the camera needed. */
     public float night;
     /** 0 in daylight to 1 in lamp light. */
-    public float dim;
+    public float lamp;
     /** Share of the picture taken up by faces, 0..1. */
     public float faces;
 }

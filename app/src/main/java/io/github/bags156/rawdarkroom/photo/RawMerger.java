@@ -120,6 +120,9 @@ public final class RawMerger {
         public float gain;
         /** How far off the sensor's noise figures were, 1 if they were right. */
         public float noiseCorrection;
+        /** How bright darker and longer frames were next to what was reported; 1 if right. */
+        public float darkMatch = 1f;
+        public float longMatch = 1f;
     }
 
     /**
@@ -128,7 +131,8 @@ public final class RawMerger {
      */
     public static Outcome merge(RawInfo info, RawFrame[] frames, int reference, RawView view,
             Rows rows) throws InterruptedException {
-        RawMerger m = new RawMerger(info, frames, reference, view, rows);
+        RawFrame[] measured = FrameMatch.apply(info, frames, reference, rows);
+        RawMerger m = new RawMerger(info, measured, reference, view, rows);
         m.align();
         m.checkNoise();
         m.floor = 2f * (float) Math.sqrt(m.reads[reference]) + 1e-4f;
@@ -140,6 +144,13 @@ public final class RawMerger {
         o.agreement = m.agreedOf <= 0 ? 0f : (float) (m.agreed / m.agreedOf);
         o.gain = m.gain;
         o.noiseCorrection = m.corrected;
+        for (int k = 0; k < frames.length; k++) {
+            if (frames[k].isShort()) {
+                o.darkMatch = measured[k].exposure / frames[k].exposure;
+            } else if (frames[k].isLong()) {
+                o.longMatch = measured[k].exposure / frames[k].exposure;
+            }
+        }
         return o;
     }
 
@@ -366,10 +377,10 @@ public final class RawMerger {
             float e = frame.exposure;
             for (int r = 0; r < count; r++) {
                 int cell = ((top + r) & 1) << 1;
-                float b0 = info.black[cell];
-                float b1 = info.black[cell + 1];
-                float k0 = 1f / ((info.white - b0) * e);
-                float k1 = 1f / ((info.white - b1) * e);
+                float b0 = info.black[cell] + frame.zero[cell];
+                float b1 = info.black[cell + 1] + frame.zero[cell + 1];
+                float k0 = frame.match[cell] / ((info.white - info.black[cell]) * e);
+                float k1 = frame.match[cell + 1] / ((info.white - info.black[cell + 1]) * e);
                 int s = r * info.width;
                 int o = r * w;
                 for (int x = 0; x < w; x += 2) {
@@ -475,12 +486,13 @@ public final class RawMerger {
             ints[n++] = offY[k];
             ints[n++] = cellOf[k];
         }
-        java.nio.FloatBuffer f = java.nio.FloatBuffer.allocate(31 + 3 * frames.length);
+        java.nio.FloatBuffer f = java.nio.FloatBuffer.allocate(31 + 11 * frames.length);
         f.put(info.black, 0, 4).put(info.white).put(balance).put(low).put(info.gains, 0, 3);
         f.put(info.matrix, 0, 9).put(shortest).put(floor).put(share).put(gain);
         f.put(Curves.encodedStep()).put(Curves.MAX_ENCODED);
         for (int k = 0; k < frames.length; k++) {
             f.put(frames[k].exposure).put(shots[k]).put(reads[k]);
+            f.put(frames[k].match).put(frames[k].zero);
         }
         float[] flat = new float[WIDTHS * (STEPS + 1) * 3];
         for (int s = 0; s < WIDTHS; s++) {

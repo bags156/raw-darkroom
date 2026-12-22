@@ -96,6 +96,8 @@ public final class Burst {
     String cameraId = "";
     /** Which lens it was, for {@link RawPolicy}. */
     String lens = "";
+    /** Red against blue in the camera's white balance, 0 if unknown; see Style.whiteBalance. */
+    float whiteBalance;
     /** How long it took from the press until everything was in, in ms. */
     long took;
     float zoom = 1f;

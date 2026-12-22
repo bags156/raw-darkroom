@@ -23,8 +23,16 @@ public final class Style {
     public float toneMatch = 0.45f;
     /** How dark the scene was: 0 in daylight to 1 at night. */
     public float night;
-    /** Whether it was taken in dim light such as a lit room: 0 no, 1 yes. */
+    /**
+     * Whether there was so little light that it may have come from lamps: 0 no, 1 yes. A room lit
+     * by its windows can be as dark, so the finisher looks at the colour of the light too.
+     */
     public float dim;
+    /**
+     * How much the camera turned up red compared with blue to make white white: about 1.1 in
+     * daylight and 0.45 in the light of a bulb; 0 if unknown.
+     */
+    public float whiteBalance;
     /** Coloured specks to expect that calm areas do not show, 0 to 1; see {@link ColourSpecks}. */
     public float specks;
     /** Middle brightness, 0..255, of the phone's own picture of this scene; 0 if unknown. */
@@ -54,11 +62,11 @@ public final class Style {
     public float hdrStops = 1.5f;
 
     /**
-     * Prepares for lamp light: {@code how} is 0 in daylight to 1. Rooms look right with calm
-     * colours and open shadows; the bite that suits a landscape makes them harsh.
+     * Adapts to lamp light: {@code how} is 0 in daylight to 1. Rooms lit by lamps look right with
+     * calm colours and open shadows; the bite that suits a landscape makes them harsh. In
+     * daylight the same would look dull.
      */
-    public void expectLampLight(float how) {
-        dim = how;
+    void calm(float how) {
         float k = 0.55f * how;
         detailFine -= k * (detailFine - 1f);
         detailMedium -= k * (detailMedium - 1f);
