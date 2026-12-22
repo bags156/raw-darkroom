@@ -480,6 +480,7 @@ public final class RawMerger {
         final float[][] other = new float[4][size];
         final float[][] num = new float[4][size];
         final float[][] den = new float[4][size];
+        final byte[][] blown = new byte[4][size];
         final byte[][] trust = new byte[frames.length][];
         double[] stats = new double[4];
         Strip s = strip(own, null, h0, h1, raw, store, range);
@@ -502,16 +503,21 @@ public final class RawMerger {
             float shot = shots[k];
             float read = reads[k];
             float full = 0.93f / e;
+            boolean darkest = e <= shortest * 1.01f;
             for (int c = 0; c < 4; c++) {
                 float[] in = p[c];
                 float[] n = num[c];
                 float[] d = den[c];
+                byte[] lost = blown[c];
                 for (int i = 0; i < size; i++) {
                     float v = in[i];
+                    float wt = t == null ? 1f : t[i] * (1f / 100f);
                     if (v >= full) {
+                        if (darkest && wt > 0f) {
+                            lost[i] = 1;
+                        }
                         continue;
                     }
-                    float wt = t == null ? 1f : t[i] * (1f / 100f);
                     if (wt <= 0f) {
                         continue;
                     }
@@ -529,8 +535,19 @@ public final class RawMerger {
         }
         float top = 0.95f / shortest;
         for (int c = 0; c < 4; c++) {
+            int unknown = 0;
             for (int i = 0; i < size; i++) {
-                base[c][i] = den[c][i] > 0f ? num[c][i] / den[c][i] : top;
+                if (den[c][i] > 0f) {
+                    base[c][i] = num[c][i] / den[c][i];
+                } else if (blown[c][i] != 0) {
+                    base[c][i] = top;
+                } else {
+                    base[c][i] = -1f;
+                    unknown++;
+                }
+            }
+            if (unknown > 0) {
+                guess(base[c], den[c], blown[c], hn);
             }
         }
         for (int i = 0; i < size; i += 7) {
@@ -549,12 +566,78 @@ public final class RawMerger {
             RawFlow flow = flows[k];
             s = strip(k, flow, h0, h1, raw, store, range);
             relate(s, flow, base, trust[k], h0, h1, value, worth);
-            gather(s, flow, mapX, mapY, nodes, from, count, width, h0, h1, value, worth, sum, weight);
+            gather(s, flow, trust[k], mapX, mapY, nodes, from, count, width, h0, h1, value, worth,
+                    sum, weight);
         }
 
         // 3. Together, in proper colour.
         render(m, from, count, mapX, mapY, nodes, base, h0, h1, sum, weight);
         return stats;
+    }
+
+    /**
+     * Fills spots that are blown out in the reference and moved in the darker frames: as bright
+     * as the bright spots around them, or just white if there are none.
+     */
+    private void guess(float[] v, float[] den, byte[] blown, int hn) {
+        int size = hn * cw;
+        float[] sum = new float[size];
+        float[] n = new float[size];
+        for (int i = 0; i < size; i++) {
+            if (v[i] >= 0.8f && (den[i] > 0f || blown[i] != 0)) {
+                sum[i] = v[i];
+                n[i] = 1f;
+            }
+        }
+        for (int radius = 3; radius <= 12; radius += 9) {
+            float[] a = boxed(sum, hn, radius);
+            float[] b = boxed(n, hn, radius);
+            boolean more = false;
+            for (int i = 0; i < size; i++) {
+                if (v[i] < 0f && den[i] <= 0f && blown[i] == 0) {
+                    if (b[i] > 0.5f) {
+                        v[i] = a[i] / b[i];
+                    } else if (radius == 12) {
+                        v[i] = 1f;
+                    } else {
+                        more = true;
+                    }
+                }
+            }
+            if (!more) {
+                return;
+            }
+        }
+    }
+
+    /** Sums over a square around each cell. */
+    private float[] boxed(float[] in, int hn, int radius) {
+        float[] tmp = new float[in.length];
+        float[] out = new float[in.length];
+        for (int r = 0; r < hn; r++) {
+            float s = 0f;
+            for (int x = -radius; x < cw; x++) {
+                if (x + radius < cw) {
+                    s += in[r * cw + x + radius];
+                }
+                if (x - radius - 1 >= 0) {
+                    s -= in[r * cw + x - radius - 1];
+                }
+                if (x >= 0) {
+                    tmp[r * cw + x] = s;
+                }
+            }
+        }
+        for (int r = 0; r < hn; r++) {
+            int o = r * cw;
+            for (int k = Math.max(0, r - radius); k <= Math.min(hn - 1, r + radius); k++) {
+                int q = k * cw;
+                for (int x = 0; x < cw; x++) {
+                    out[o + x] += tmp[q + x];
+                }
+            }
+        }
+        return out;
     }
 
     private Strip strip(int f, RawFlow flow, int h0, int h1, char[] raw, float[] store,
@@ -769,8 +852,19 @@ public final class RawMerger {
             int o = r * w;
             for (int start = 0; start < w; start += 2 * NODE) {
                 int end = Math.min(w, start + 2 * NODE);
-                // The movement at the matching spot of the reference, close enough one step back.
+                // The movement at the matching spot of the reference, found in two steps. Where
+                // they disagree, neighbours move differently and nothing fits together.
                 segment(flow, start, start + 2 * NODE, y, a, b);
+                if (flow != null) {
+                    float ux = a[0];
+                    float uy = a[1];
+                    segment(flow, start - ux, start + 2 * NODE - ux, y - uy, a, b);
+                    if (Math.abs(a[0] - ux) > 1f || Math.abs(a[1] - uy) > 1f) {
+                        Arrays.fill(worth, o + start, o + end, 0f);
+                        Arrays.fill(value, o + start, o + end, 0f);
+                        continue;
+                    }
+                }
                 for (int x = start; x < end; x++) {
                     float v = s.v[o + x];
                     if (v >= full) {
@@ -816,7 +910,7 @@ public final class RawMerger {
     }
 
     /** Collects the readings around every pixel of the photo. */
-    private void gather(Strip s, RawFlow flow, float[] mapX, float[] mapY, int nodes, int from,
+    private void gather(Strip s, RawFlow flow, byte[] trust, float[] mapX, float[] mapY, int nodes, int from,
             int count, byte[] width, int h0, int h1, float[] value, float[] worth, float[] sum,
             float[] weight) {
         final int ow = view.width;
@@ -870,6 +964,9 @@ public final class RawMerger {
                     int cy = (int) ((ay + ry * t) * 0.5f) - h0;
                     cx = cx < 0 ? 0 : (cx > cw - 1 ? cw - 1 : cx);
                     cy = cy < 0 ? 0 : (cy > hn - 1 ? hn - 1 : cy);
+                    if (trust != null && trust[cy * cw + cx] == 0) {
+                        continue;
+                    }
                     float[] k = kernel[width[cy * cw + cx]];
                     int kx = (int) ((sx - ix + 0.5f) * STEPS + 0.5f) * 3;
                     int ky = (int) ((sy - iy + 0.5f) * STEPS + 0.5f) * 3;

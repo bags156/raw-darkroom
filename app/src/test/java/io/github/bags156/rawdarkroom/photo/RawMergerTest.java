@@ -178,6 +178,59 @@ public class RawMergerTest {
         assertTrue("highlights " + e, e < 9);
     }
 
+    /** Flat fields with hard edges give the motion search little to go by, and the sky is lost. */
+    private static final Scene BLOCKS = (x, y, c) -> {
+        float[] v;
+        if (y < 140 || x < 120 && y < 300) {
+            v = new float[] {0.75f, 1.45f, 0.85f};
+        } else if (y < 220) {
+            v = new float[] {0.08f, 0.08f, 0.03f};
+        } else if (x < 260) {
+            v = new float[] {0.2f, 0.5f, 0.11f};
+        } else if (y > 400) {
+            v = new float[] {0.02f, 0.07f, 0.02f};
+        } else {
+            v = x > 330 && x < 380 && y > 270 && y < 330 ? new float[3]
+                    : new float[] {0.02f, 0.25f, 0.05f};
+        }
+        System.arraycopy(v, 0, c, 0, 3);
+    };
+
+    @Test
+    public void flatShapesKeepCleanEdgesWhenTheCameraMoves() throws Exception {
+        RawInfo info = info(0);
+        float[] exposure = {1, 1, 1, 0.125f, 0.125f, 4, 4};
+        double[][] move = {{0, 0}, {5, 12}, {13, -18}, {-8, 8}, {-16, 21}, {-22, -14}, {17, 24}};
+        RawFrame[] f = new RawFrame[exposure.length];
+        for (int k = 0; k < f.length; k++) {
+            f[k] = shoot(info, BLOCKS, move[k][0], move[k][1], exposure[k], 2.5e-5, 1e-7, 10, 40 + k);
+        }
+        RawMerger.Outcome o = RawMerger.merge(info, f, 0, RawView.whole(info), ROWS);
+        float[] c = new float[3];
+        int off = 0;
+        for (int y = 24; y < H - 24; y++) {
+            for (int x = 24; x < W - 24; x++) {
+                // Between the darkest and the brightest thing nearby.
+                float low = Float.MAX_VALUE;
+                float high = 0f;
+                for (int d = -6; d <= 6; d += 3) {
+                    BLOCKS.at(x + d, y, c);
+                    low = Math.min(low, c[1]);
+                    high = Math.max(high, c[1]);
+                    BLOCKS.at(x, y + d, c);
+                    low = Math.min(low, c[1]);
+                    high = Math.max(high, c[1]);
+                }
+                float got = pixel(o.merged, x, y)[1];
+                if (got < 255 * Curves.encodeExact(low * o.gain) - 22
+                        || got > 255 * Curves.encodeExact(high * o.gain) + 22) {
+                    off++;
+                }
+            }
+        }
+        assertTrue(off + " wrong pixels", off < 45);
+    }
+
     @Test
     public void aLongFrameHelpsTheShadows() throws Exception {
         Scene dark = (x, y, c) -> {
