@@ -74,8 +74,8 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    report, and a few per cent leave pink streaks on bright white edges.
 3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
    lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
-   give, are recognised and replaced; how much the corners darken is worked out from the phone's own
-   picture if it is not reported. Brightness follows the phone's exposure meter, and what is grey in
+   give, are recognised and replaced; how much the corners darken, and how they are tinted, is checked
+   against the phone's own picture whatever is reported. Brightness follows the phone's exposure meter, and what is grey in
    the phone's picture is grey in ours. Which sensor pixels are red and which are blue is not taken
    on trust either: all four possible layouts are tried against the phone's picture.
 4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant, and

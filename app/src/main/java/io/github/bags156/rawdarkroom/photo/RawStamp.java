@@ -16,6 +16,9 @@ public final class RawStamp {
     final boolean[] lost = new boolean[SameScene.COLS * SameScene.ROWS];
     /** Distance from the middle of the sensor squared, 1 in its corners. */
     final double[] far = new double[SameScene.COLS * SameScene.ROWS];
+    /** Where the cell is on the sensor, 0..1 across and down. */
+    private final double[] atX = new double[SameScene.COLS * SameScene.ROWS];
+    private final double[] atY = new double[SameScene.COLS * SameScene.ROWS];
 
     /** Places down a cell to look at. */
     private static final int PARTS = 12;
@@ -64,6 +67,8 @@ public final class RawStamp {
                 double a = ((c + 0.5) / cols - 0.5) * shown;
                 double b = v * shown * ratio;
                 far[i] = (a * a + b * b) * 4 / (1 + ratio * ratio);
+                atX[i] = 0.5 + a;
+                atY[i] = 0.5 + v * shown;
             }
         }
         arrange(info.cfa);
@@ -76,6 +81,18 @@ public final class RawStamp {
                 colour[c][i] = average(cfa, c, i);
             }
         }
+    }
+
+    /** Takes the lens's falloff out, as far as {@code info.shading} knows it. */
+    void shade(RawInfo info) {
+        for (int i = 0; i < far.length && info.shading != null; i++) {
+            for (int k = 0; k < 4; k++) {
+                float g = info.shade(k, (float) atX[i], (float) atY[i]);
+                place[k][i] *= g;
+                doubt[k][i] *= g * g;
+            }
+        }
+        arrange(info.cfa);
     }
 
     /** One colour of one cell, if the pattern were {@code cfa}. */

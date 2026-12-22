@@ -52,4 +52,25 @@ public final class RawInfo {
         }
         return p;
     }
+
+    /** Lens shading for one pixel of the 2x2 cell, at a place 0..1 across and down the sensor. */
+    float shade(int cell, float across, float down) {
+        if (shading == null) {
+            return 1f;
+        }
+        float gx = Math.max(0f, Math.min(shadingCols - 1, across * (shadingCols - 1)));
+        float gy = Math.max(0f, Math.min(shadingRows - 1, down * (shadingRows - 1)));
+        int x0 = (int) gx;
+        int y0 = (int) gy;
+        int x1 = Math.min(shadingCols - 1, x0 + 1);
+        int y1 = Math.min(shadingRows - 1, y0 + 1);
+        float fx = gx - x0;
+        float fy = gy - y0;
+        float[] g = shading;
+        float a = g[(y0 * shadingCols + x0) * 4 + cell] * (1 - fx)
+                + g[(y0 * shadingCols + x1) * 4 + cell] * fx;
+        float b = g[(y1 * shadingCols + x0) * 4 + cell] * (1 - fx)
+                + g[(y1 * shadingCols + x1) * 4 + cell] * fx;
+        return a * (1 - fy) + b * fy;
+    }
 }

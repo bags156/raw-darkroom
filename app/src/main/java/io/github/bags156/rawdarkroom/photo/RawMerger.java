@@ -1297,25 +1297,7 @@ public final class RawMerger {
 
     /** Lens shading for one pixel of the 2x2 cell at a sensor position. */
     private float shade(int cell, float x, float y) {
-        if (info.shading == null) {
-            return 1f;
-        }
-        int cols = info.shadingCols;
-        int rowsN = info.shadingRows;
-        float gx = x / (info.width - 1) * (cols - 1);
-        float gy = y / (info.height - 1) * (rowsN - 1);
-        gx = gx < 0f ? 0f : Math.min(cols - 1, gx);
-        gy = gy < 0f ? 0f : Math.min(rowsN - 1, gy);
-        int x0 = (int) gx;
-        int y0 = (int) gy;
-        int x1 = Math.min(cols - 1, x0 + 1);
-        int y1 = Math.min(rowsN - 1, y0 + 1);
-        float fx = gx - x0;
-        float fy = gy - y0;
-        float[] g = info.shading;
-        float a = g[(y0 * cols + x0) * 4 + cell] * (1 - fx) + g[(y0 * cols + x1) * 4 + cell] * fx;
-        float b = g[(y1 * cols + x0) * 4 + cell] * (1 - fx) + g[(y1 * cols + x1) * 4 + cell] * fx;
-        return a * (1 - fy) + b * fy;
+        return info.shade(cell, x / (info.width - 1), y / (info.height - 1));
     }
 
     private static int clamp(int v, int lo, int hi) {
