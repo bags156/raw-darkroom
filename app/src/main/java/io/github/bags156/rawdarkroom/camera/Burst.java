@@ -1,6 +1,7 @@
 package io.github.bags156.rawdarkroom.camera;
 
 import android.hardware.DataSpace;
+import android.hardware.camera2.CaptureRequest;
 import android.media.Image;
 import android.os.Build;
 import android.os.SharedMemory;
@@ -23,6 +24,29 @@ public final class Burst {
 
     static final Integer NORMAL = 0;
     static final Integer DARK = 1;
+    static final Integer LONG = 2;
+
+    /** Marks a request: which kind of frame it asks for, and in which forms. */
+    static final class Tag {
+        private static final Tag OTHER = new Tag(NORMAL, false, false);
+        final Integer kind;
+        final boolean photo;
+        final boolean raw;
+
+        Tag(Integer kind, boolean photo, boolean raw) {
+            this.kind = kind;
+            this.photo = photo;
+            this.raw = raw;
+        }
+
+        static Tag frame(Integer kind) {
+            return new Tag(kind, true, false);
+        }
+
+        static Tag of(CaptureRequest r) {
+            return r.getTag() instanceof Tag ? (Tag) r.getTag() : OTHER;
+        }
+    }
 
     /** One frame in memory. */
     static final class Shot {
@@ -48,6 +72,13 @@ public final class Burst {
     boolean waiting;
     /** Which kind of frame each sensor timestamp belongs to. */
     final Map<Long, Integer> kinds = new HashMap<>();
+
+    /** The same moment as RAW frames, or null if this camera has none. */
+    RawBurst raw;
+    /** The phone's own photo, for cameras that offer RAW but no frames next to it. */
+    byte[] jpeg;
+    /** Faces as {left, top, right, bottom}, 0..1 of the frame as the sensor sees it. */
+    float[][] faces = {};
 
     // Capture details, for the photo's metadata and the lens test.
     long exposureNs;
@@ -142,6 +173,11 @@ public final class Burst {
         }
     }
 
+    /** Ordinary pictures received so far. */
+    int photos() {
+        return shots.size() + (jpeg == null ? 0 : 1);
+    }
+
     /** True once the camera has said which kind every received frame is. */
     boolean isLabelled() {
         for (Shot s : shots) {
@@ -211,12 +247,27 @@ public final class Burst {
         return f;
     }
 
+    /** How dark the scene was, 0 in daylight to 1 at night, by the light the camera needed. */
+    float night() {
+        if (exposureNs <= 0 || iso <= 0 || flash) {
+            return 0f;
+        }
+        double f = aperture > 0.5f ? aperture : 1.8;
+        double ev = Math.log(f * f * 1e9 / exposureNs * 100.0 / iso) / Math.log(2);
+        double t = Math.max(0, Math.min(1, (5.5 - ev) / 4.0));
+        return (float) (t * t * (3 - 2 * t));
+    }
+
     /** Frees one frame's memory as soon as it has been used. */
     void free(Shot shot) {
         release(shot);
     }
 
     void close() {
+        if (raw != null) {
+            raw.close();
+            raw = null;
+        }
         for (Shot s : shots) {
             release(s);
         }

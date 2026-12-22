@@ -93,6 +93,13 @@ public class LensTestActivity extends Activity {
         details.setTextIsSelectable(true);
         content.addView(details, Ui.matchWidth(this, 8));
 
+        final TextView raw = Ui.button(this, rawLabel(), false);
+        raw.setOnClickListener(v -> {
+            RawPolicy.setWanted(this, !RawPolicy.isWanted(this));
+            raw.setText(rawLabel());
+        });
+        content.addView(raw, Ui.matchWidth(this, 18));
+
         TextView note = Ui.text(this, "Tip: in the camera, tap each zoom button for a second and "
                 + "take a photo, then come back here. The report then shows which lens each button "
                 + "really used, and how the photo was processed.", 13, Ui.TEXT_3, false);
@@ -102,14 +109,21 @@ public class LensTestActivity extends Activity {
         setContentView(scroll);
     }
 
+    private String rawLabel() {
+        return RawPolicy.isWanted(this) ? "RAW bursts: on (tap to turn off)"
+                : "RAW bursts: off (tap to turn on)";
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         final CameraManager manager = getSystemService(CameraManager.class);
         final String seen = AutoSettings.prefs(this).getString(CameraActivity.KEY_LENSES_SEEN, "");
         final String last = AutoSettings.prefs(this).getString(CaptureSaver.KEY_LAST_REPORT, "");
+        final String raws = RawPolicy.describe(this);
         new Thread(() -> {
             String[] out = build(manager, seen);
+            out[0] += "\n\nRAW bursts:\n" + raws;
             out[0] += "\n\nLast photo:\n" + (last == null || last.isEmpty()
                     ? "none yet (take one in the camera first)" : last);
             ui.post(() -> {

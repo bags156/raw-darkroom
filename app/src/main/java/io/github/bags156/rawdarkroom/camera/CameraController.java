@@ -1,6 +1,7 @@
 package io.github.bags156.rawdarkroom.camera;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
@@ -14,6 +15,7 @@ import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
+import android.hardware.camera2.params.Face;
 import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
@@ -69,6 +71,18 @@ public final class CameraController {
     private static final double DARKER = 6.0;
     private static final int DARK_FRAMES = 3;
 
+    /** RAW frames larger than this take too long to develop. */
+    private static final long MAX_RAW_PIXELS = 17_000_000L;
+    private static final long RAW_BURST_NS = 1_300_000_000L;
+    private static final long RAW_TIMEOUT_MS = 9_000;
+    /** Ordinary frames taken along with the RAW ones, in case those cannot be used. */
+    private static final int SPARE_FRAMES = 4;
+    private static final double RAW_DARKER = 8.0;
+    private static final int RAW_DARK_FRAMES = 2;
+    private static final double RAW_LONGER = 4.0;
+    /** Longest exposure that stabilised hands can hold at 1x. */
+    private static final long LONGEST_NS = 125_000_000L;
+
     public interface Callback {
         /** The camera is streaming. Main thread. */
         void onOpened(Info info);
@@ -115,6 +129,7 @@ public final class CameraController {
         }
     }
 
+    private final Context context;
     private final CameraManager manager;
     private final Callback callback;
     private final HandlerThread thread;
@@ -147,8 +162,18 @@ public final class CameraController {
     private int pendingOrientation;
 
     // Burst capture.
-    private boolean burstMode;
-    private final Set<String> noBurst = new HashSet<>();
+    /** Ways to take photos, best first. */
+    private static final int RAW_AND_FRAMES = 0;
+    private static final int RAW_AND_JPEG = 1;
+    private static final int FRAMES = 2;
+    private static final int JPEG = 3;
+    private int mode = JPEG;
+    /** "camera:mode" combinations that this phone refused. */
+    private final Set<String> refused = new HashSet<>();
+    private Size frameSize;
+    private Size jpegSize;
+    private Size rawSize;
+    private ImageReader rawReader;
     private Burst burst;
     /** The shutter was pressed again during a burst: take another when it is done. */
     private boolean again;
@@ -161,11 +186,13 @@ public final class CameraController {
     private long seenFrameTime;
     private int seenAe = -1;
     private int seenAf = -1;
+    private float[][] seenFaces = {};
 
     private float lastFocal = -1f;
     private String lastPhysical;
 
     public CameraController(Context context, Callback callback) {
+        this.context = context.getApplicationContext();
         this.manager = context.getSystemService(CameraManager.class);
         this.callback = callback;
         thread = new HandlerThread("camera");
@@ -381,19 +408,30 @@ public final class CameraController {
             fail("This camera reports no output sizes.");
             return;
         }
-        Size photo = pick(map.getOutputSizes(ImageFormat.JPEG), MAX_PIXELS, Integer.MAX_VALUE);
+        jpegSize = pick(map.getOutputSizes(ImageFormat.JPEG), MAX_PIXELS, Integer.MAX_VALUE);
         Size preview = pick(map.getOutputSizes(SurfaceTexture.class), Long.MAX_VALUE, MAX_PREVIEW_SIDE);
-        if (photo == null || preview == null) {
+        if (jpegSize == null || preview == null) {
             fail("This camera reports no usable sizes.");
             return;
         }
-        Size frames = pick(map.getOutputSizes(ImageFormat.YUV_420_888), MAX_PIXELS, Integer.MAX_VALUE);
-        burstMode = frames != null && !noBurst.contains(cameraId)
-                && (frames.getWidth() & 1) == 0 && (frames.getHeight() & 1) == 0
-                && area(frames) >= area(photo) * 7 / 10;
-        if (burstMode) {
-            photo = frames;
+        frameSize = pick(map.getOutputSizes(ImageFormat.YUV_420_888), MAX_PIXELS, Integer.MAX_VALUE);
+        if (frameSize != null && ((frameSize.getWidth() & 1) != 0 || (frameSize.getHeight() & 1) != 0
+                || area(frameSize) < area(jpegSize) * 7 / 10)) {
+            frameSize = null;
         }
+        rawSize = rawSize(c, map);
+        // Much smaller RAW frames than photos are binned ones, for previews.
+        if (rawSize != null && area(rawSize) < area(jpegSize) * 6 / 10) {
+            rawSize = null;
+        }
+        if (rawSize == null) {
+            RawPolicy.note(context, cameraId, "offers no RAW");
+        }
+        if (rawSize != null && !RawPolicy.allows(context, cameraId)) {
+            rawSize = null;
+        }
+        mode = nextMode(cameraId, RAW_AND_FRAMES);
+        Size photo = photoSize();
         zoom = Math.max(zMin, Math.min(zMax, zoom));
         info = new Info(cameraId, facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT,
                 orientation == null ? 90 : orientation, zMin, zMax,
@@ -401,7 +439,7 @@ public final class CameraController {
 
         texture.setDefaultBufferSize(preview.getWidth(), preview.getHeight());
         previewSurface = new Surface(texture);
-        openReader(photo);
+        openReader();
 
         try {
             manager.openCamera(cameraId, new CameraDevice.StateCallback() {
@@ -427,6 +465,9 @@ public final class CameraController {
                 @Override
                 public void onError(CameraDevice d, int error) {
                     d.close();
+                    if (d == device && burst != null && burst.raw != null) {
+                        RawPolicy.failed(context, burst.raw.lens, "the camera stopped", true);
+                    }
                     if (d == device || device == null) {
                         device = null;
                         fail("The camera stopped (error " + error + "). Try again.");
@@ -442,8 +483,53 @@ public final class CameraController {
         return (long) s.getWidth() * s.getHeight();
     }
 
-    private void openReader(Size size) {
-        if (burstMode) {
+    /** The largest RAW size, if this camera has RAW frames of a kind the photo engine knows. */
+    private static Size rawSize(CameraCharacteristics c, StreamConfigurationMap map) {
+        int[] caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        Integer cfa = c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT);
+        Size[] sizes = map.getOutputSizes(ImageFormat.RAW_SENSOR);
+        if (!contains(caps, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+                || !contains(caps, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+                || sizes == null || (cfa != null && cfa > 3)) {
+            return null;
+        }
+        Size best = null;
+        for (Size s : sizes) {
+            if (area(s) <= MAX_RAW_PIXELS && (best == null || area(s) > area(best))) {
+                best = s;
+            }
+        }
+        return best;
+    }
+
+    private boolean hasRaw() {
+        return mode == RAW_AND_FRAMES || mode == RAW_AND_JPEG;
+    }
+
+    private boolean hasFrames() {
+        return mode == RAW_AND_FRAMES || mode == FRAMES;
+    }
+
+    /** The best way from {@code from} on that this camera has not refused. */
+    private int nextMode(String id, int from) {
+        for (int m = from; m < JPEG; m++) {
+            boolean raw = m != FRAMES;
+            boolean frames = m != RAW_AND_JPEG;
+            if ((!raw || rawSize != null) && (!frames || frameSize != null)
+                    && !refused.contains(id + ":" + m)) {
+                return m;
+            }
+        }
+        return JPEG;
+    }
+
+    private Size photoSize() {
+        return hasFrames() ? frameSize : jpegSize;
+    }
+
+    private void openReader() {
+        Size size = photoSize();
+        if (hasFrames()) {
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(),
                     ImageFormat.YUV_420_888, 5);
             reader.setOnImageAvailableListener(this::onBurstImage, camera);
@@ -451,6 +537,39 @@ public final class CameraController {
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.JPEG, 3);
             reader.setOnImageAvailableListener(this::onJpegImage, camera);
         }
+        if (hasRaw()) {
+            rawReader = ImageReader.newInstance(rawSize.getWidth(), rawSize.getHeight(),
+                    ImageFormat.RAW_SENSOR, 6);
+            rawReader.setOnImageAvailableListener(this::onRawImage, camera);
+        }
+    }
+
+    private void closeReaders() {
+        if (reader != null) {
+            reader.close();
+            reader = null;
+        }
+        if (rawReader != null) {
+            rawReader.close();
+            rawReader = null;
+        }
+    }
+
+    private void onRawImage(ImageReader r) {
+        try (Image image = r.acquireNextImage()) {
+            if (image == null || burst == null || burst.raw == null) {
+                return;
+            }
+            try {
+                burst.raw.add(image);
+            } catch (ErrnoException | RuntimeException e) {
+                burst.raw.expected--;
+                burst.raw.problem = "RAW frame not stored: " + e.getMessage();
+            }
+        } catch (RuntimeException ignored) {
+            // The reader is closing.
+        }
+        checkBurst();
     }
 
     private void onJpegImage(ImageReader r) {
@@ -461,6 +580,11 @@ public final class CameraController {
             ByteBuffer buffer = image.getPlanes()[0].getBuffer();
             byte[] bytes = new byte[buffer.remaining()];
             buffer.get(bytes);
+            if (burst != null) {
+                burst.jpeg = bytes; // Taken along with RAW frames.
+                checkBurst();
+                return;
+            }
             callback.onJpeg(bytes, System.currentTimeMillis());
         } catch (RuntimeException ignored) {
             // A dropped photo; the shutter stays usable.
@@ -483,31 +607,47 @@ public final class CameraController {
         checkBurst();
     }
 
-    /** This camera cannot stream full-size frames next to the viewfinder: use JPEG instead. */
-    private boolean fallBackToJpeg(int gen) {
-        if (!burstMode || device == null || info == null || gen != generation) {
+    /** This camera cannot stream all that next to the viewfinder: ask for less. */
+    private boolean askForLess(int gen) {
+        if (mode == JPEG || device == null || info == null || gen != generation) {
             return false;
         }
-        burstMode = false;
-        noBurst.add(info.id);
-        StreamConfigurationMap map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-        Size photo = map == null ? null
-                : pick(map.getOutputSizes(ImageFormat.JPEG), MAX_PIXELS, Integer.MAX_VALUE);
-        if (photo == null) {
-            return false;
+        refused.add(info.id + ":" + mode);
+        if (hasRaw()) {
+            RawPolicy.note(context, info.id, mode == RAW_AND_FRAMES
+                    ? "RAW next to full-size frames refused" : "RAW next to photos refused");
         }
-        reader.close();
-        openReader(photo);
+        mode = nextMode(info.id, mode + 1);
+        closeReaders();
+        openReader();
         info = new Info(info.id, info.front, info.sensorOrientation, info.zoomMin, info.zoomMax,
-                info.flash, info.tapToFocus, photo, info.previewSize);
+                info.flash, info.tapToFocus, photoSize(), info.previewSize);
         createSession(gen);
         return true;
+    }
+
+    /** Whether the phone promises that this works. Trying what does not can stop the camera. */
+    private boolean isPromised(SessionConfiguration config) {
+        if (!hasRaw()) {
+            return true;
+        }
+        try {
+            return device.isSessionConfigurationSupported(config);
+        } catch (CameraAccessException | RuntimeException e) {
+            // The phone does not answer; Android itself promises these two.
+            Integer level = chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
+            return mode == RAW_AND_JPEG
+                    || (level != null && level == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3);
+        }
     }
 
     private void createSession(final int gen) {
         List<OutputConfiguration> outputs = new ArrayList<>();
         outputs.add(new OutputConfiguration(previewSurface));
         outputs.add(new OutputConfiguration(reader.getSurface()));
+        if (rawReader != null) {
+            outputs.add(new OutputConfiguration(rawReader.getSurface()));
+        }
         SessionConfiguration config = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
                 outputs, camera::post, new CameraCaptureSession.StateCallback() {
                     @Override
@@ -531,15 +671,19 @@ public final class CameraController {
 
                     @Override
                     public void onConfigureFailed(CameraCaptureSession s) {
-                        if (!fallBackToJpeg(gen)) {
+                        if (!askForLess(gen)) {
                             fail("The camera could not be set up.");
                         }
                     }
                 });
         try {
+            if (!isPromised(config)) {
+                askForLess(gen);
+                return;
+            }
             device.createCaptureSession(config);
         } catch (CameraAccessException | RuntimeException e) {
-            if (!fallBackToJpeg(gen)) {
+            if (!askForLess(gen)) {
                 fail("The camera could not be set up: " + e.getMessage());
             }
         }
@@ -554,6 +698,7 @@ public final class CameraController {
         seenIso = 0;
         seenAe = -1;
         seenAf = -1;
+        seenFaces = new float[0][];
         if (session != null) {
             try {
                 session.close();
@@ -566,10 +711,7 @@ public final class CameraController {
             device.close();
             device = null;
         }
-        if (reader != null) {
-            reader.close();
-            reader = null;
-        }
+        closeReaders();
         if (previewSurface != null) {
             previewSurface.release();
             previewSurface = null;
@@ -612,6 +754,11 @@ public final class CameraController {
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
             b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+        }
+        int[] faceModes = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES);
+        if (contains(faceModes, CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE)) {
+            b.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE,
+                    CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE);
         }
         if (still) {
             int[] nr = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
@@ -681,6 +828,7 @@ public final class CameraController {
         seenIso = iso == null ? 0 : iso;
         seenBoost = boost == null ? 100 : boost;
         seenFrameTime = frameTime == null ? 0 : frameTime;
+        seenFaces = faces(result);
         if (state == IDLE) {
             return;
         }
@@ -706,6 +854,29 @@ public final class CameraController {
         }
     }
 
+    /** Faces the camera sees, as shares of the visible frame. */
+    private float[][] faces(CaptureResult result) {
+        Face[] found = result.get(CaptureResult.STATISTICS_FACES);
+        Rect frame = zoomRatioSupported
+                ? chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                : result.get(CaptureResult.SCALER_CROP_REGION);
+        if (found == null || found.length == 0 || frame == null || frame.isEmpty()) {
+            return new float[0][];
+        }
+        List<float[]> list = new ArrayList<>();
+        for (Face f : found) {
+            Rect b = f.getBounds();
+            if (b == null || f.getScore() < 30) {
+                continue;
+            }
+            float left = zoomRatioSupported ? 0 : frame.left;
+            float top = zoomRatioSupported ? 0 : frame.top;
+            list.add(new float[] {(b.left - left) / frame.width(), (b.top - top) / frame.height(),
+                    (b.right - left) / frame.width(), (b.bottom - top) / frame.height()});
+        }
+        return list.toArray(new float[0][]);
+    }
+
     private void startPrecapture() {
         try {
             applyCommon(previewBuilder, false);
@@ -726,7 +897,10 @@ public final class CameraController {
     /** @param withFlash one frame lit by the flash, instead of a burst */
     private void takePhoto(boolean withFlash) {
         state = IDLE;
-        if (burstMode) {
+        int raws = withFlash ? 0 : rawFrames();
+        if (raws > 0) {
+            captureRaw(raws);
+        } else if (hasFrames()) {
             captureBurst(withFlash);
         } else {
             captureStill();
@@ -741,55 +915,170 @@ public final class CameraController {
         return (int) Math.min(n, Math.max(3, BURST_NS / each));
     }
 
-    private void captureBurst(boolean withFlash) {
-        if (session == null || device == null || reader == null) {
-            return;
-        }
-        final Burst b = new Burst(info.photoSize.getWidth(), info.photoSize.getHeight(),
+    private Burst newBurst(boolean withFlash) {
+        Burst b = new Burst(info.photoSize.getWidth(), info.photoSize.getHeight(),
                 pendingOrientation, System.currentTimeMillis());
         b.cameraId = info.id;
         b.zoom = zoom;
         b.flash = withFlash;
         b.exposureNs = seenExposure;
         b.iso = Math.round(seenIso * (seenBoost / 100f));
+        b.faces = seenFaces;
+        return b;
+    }
+
+    private void captureBurst(boolean withFlash) {
+        if (session == null || device == null || reader == null) {
+            return;
+        }
+        final Burst b = newBurst(withFlash);
         try {
             List<CaptureRequest> requests = new ArrayList<>();
             int normal = withFlash ? 1 : normalFrames();
             for (int i = 0; i < normal; i++) {
                 CaptureRequest.Builder r = frameRequest(normal == 1);
+                r.addTarget(reader.getSurface());
                 // The viewfinder keeps moving during the burst.
                 r.addTarget(previewSurface);
                 if (!withFlash) {
-                    r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
-                    r.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
-                    lockExposure(r);
+                    asSeen(r);
                 }
-                r.setTag(Burst.NORMAL);
+                r.setTag(Burst.Tag.frame(Burst.NORMAL));
                 requests.add(r.build());
             }
             if (!withFlash) {
+                double light = (double) seenExposure * seenIso * (seenBoost / 100.0) / DARKER;
                 for (int i = 0; i < DARK_FRAMES; i++) {
                     CaptureRequest.Builder r = frameRequest(false);
-                    if (!darken(r)) {
+                    r.addTarget(reader.getSurface());
+                    if (!expose(r, light, seenExposure, 100)) {
                         break;
                     }
-                    r.setTag(Burst.DARK);
+                    r.setTag(Burst.Tag.frame(Burst.DARK));
                     requests.add(r.build());
                 }
             }
             b.expected = requests.size();
-            burst = b;
-            session.captureBurst(requests, burstCallback, camera);
-            camera.postDelayed(() -> {
-                if (burst == b) {
-                    deliverBurst(); // Late frames are not worth waiting for.
-                }
-            }, BURST_TIMEOUT_MS);
+            send(b, requests, BURST_TIMEOUT_MS);
         } catch (CameraAccessException | RuntimeException e) {
-            burst = null;
-            b.close();
-            main.post(() -> callback.onNotice("The photo could not be taken: " + e.getMessage()));
+            abandon(b, e);
         }
+    }
+
+    private void send(final Burst b, List<CaptureRequest> requests, long timeout)
+            throws CameraAccessException {
+        burst = b;
+        session.captureBurst(requests, burstCallback, camera);
+        camera.postDelayed(() -> {
+            if (burst == b) {
+                deliverBurst(); // Late frames are not worth waiting for.
+            }
+        }, timeout);
+    }
+
+    private void abandon(Burst b, Exception e) {
+        burst = null;
+        b.close();
+        main.post(() -> callback.onNotice("The photo could not be taken: " + e.getMessage()));
+    }
+
+    /**
+     * How many normally exposed RAW frames to take now, 0 for none. More in dimmer light, where
+     * there is more noise to average away, and never more than fits in memory next to the photos
+     * still being developed.
+     */
+    private int rawFrames() {
+        if (!hasRaw() || rawReader == null || seenExposure <= 0 || seenIso <= 0
+                || !RawPolicy.allows(context, RawPolicy.lens(info.id, lastPhysical))) {
+            return 0;
+        }
+        int n = seenIso <= 125 ? 7 : (seenIso <= 500 ? 9 : (seenIso <= 1600 ? 12 : 15));
+        long each = Math.max(33_000_000L, Math.max(seenExposure, seenFrameTime));
+        n = (int) Math.min(n, Math.max(4, RAW_BURST_NS / each));
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        context.getSystemService(ActivityManager.class).getMemoryInfo(memory);
+        long spare = memory.availMem - memory.threshold - 700_000_000L;
+        long room = spare / RawBurst.bytes(rawSize) - RAW_DARK_FRAMES - longFrames();
+        if (room < 4) {
+            RawPolicy.note(context, info.id, "too little memory ("
+                    + (memory.availMem >> 20) + " MB free)");
+            return 0;
+        }
+        return (int) Math.min(n, room);
+    }
+
+    private int longFrames() {
+        return seenIso <= 500 ? 2 : 3;
+    }
+
+    /** RAW frames in three exposures, with a few ordinary ones of the same moment alongside. */
+    private void captureRaw(int normal) {
+        if (session == null || device == null || reader == null || rawReader == null) {
+            return;
+        }
+        final Burst b = newBurst(false);
+        b.raw = new RawBurst(info.id, chars, rawSize);
+        b.raw.lens = RawPolicy.lens(info.id, lastPhysical);
+        try {
+            List<CaptureRequest> requests = new ArrayList<>();
+            int spares = hasFrames() ? SPARE_FRAMES : 1;
+            for (int i = 0; i < normal; i++) {
+                CaptureRequest.Builder r = rawRequest(i < spares);
+                r.addTarget(previewSurface);
+                asSeen(r);
+                r.setTag(new Burst.Tag(Burst.NORMAL, i < spares, true));
+                requests.add(r.build());
+                b.expected += i < spares ? 1 : 0;
+            }
+            double light = (double) seenExposure * seenIso;
+            for (int i = 0; i < RAW_DARK_FRAMES; i++) {
+                boolean spare = i == 0 && hasFrames();
+                CaptureRequest.Builder r = rawRequest(spare);
+                if (expose(r, light / RAW_DARKER, seenExposure, seenBoost)) {
+                    r.setTag(new Burst.Tag(Burst.DARK, spare, true));
+                    requests.add(r.build());
+                    b.expected += spare ? 1 : 0;
+                }
+            }
+            // Longer frames gather more light for the shadows, as long as hands can hold still.
+            long time = (long) Math.min(seenExposure * RAW_LONGER, LONGEST_NS / Math.max(1f, zoom));
+            for (int i = 0; i < longFrames() && time >= 1.5 * seenExposure; i++) {
+                CaptureRequest.Builder r = rawRequest(false);
+                if (expose(r, (double) time * seenIso, time, seenBoost)) {
+                    r.setTag(new Burst.Tag(Burst.LONG, false, true));
+                    requests.add(r.build());
+                }
+            }
+            b.raw.expected = requests.size();
+            send(b, requests, RAW_TIMEOUT_MS);
+        } catch (CameraAccessException | RuntimeException e) {
+            RawPolicy.failed(context, b.raw.lens, "not accepted: " + e.getMessage(), false);
+            abandon(b, e);
+        }
+    }
+
+    private CaptureRequest.Builder rawRequest(boolean spare) throws CameraAccessException {
+        CaptureRequest.Builder r = frameRequest(false);
+        r.addTarget(rawReader.getSurface());
+        if (spare) {
+            r.addTarget(reader.getSurface());
+            if (!hasFrames()) {
+                r.set(CaptureRequest.JPEG_ORIENTATION, 0); // Turned later, like the RAW.
+                r.set(CaptureRequest.JPEG_QUALITY, (byte) 100);
+            }
+        }
+        int[] maps = chars.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES);
+        if (contains(maps, CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)) {
+            r.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
+                    CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON);
+        }
+        return r;
+    }
+
+    private void asSeen(CaptureRequest.Builder r) {
+        r.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+        r.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
+        lockExposure(r);
     }
 
     /**
@@ -798,7 +1087,6 @@ public final class CameraController {
      */
     private CaptureRequest.Builder frameRequest(boolean alone) throws CameraAccessException {
         CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
-        b.addTarget(reader.getSurface());
         applyCommon(b, false);
         int[] nr = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES);
         int[] edge = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES);
@@ -839,12 +1127,15 @@ public final class CameraController {
     }
 
     /**
-     * Sets a much shorter exposure than the viewfinder's. Lower sensitivity comes first and a
-     * shorter time second, because that keeps more light and so less noise.
+     * Sets an exposure by hand. Lower sensitivity comes before a shorter time, because that keeps
+     * more light and so less noise.
      *
+     * @param light time in nanoseconds times ISO
+     * @param longest the longest time to use
+     * @param boost what the camera should add after the sensor, 100 for nothing
      * @return false if this camera does not allow it
      */
-    private boolean darken(CaptureRequest.Builder b) {
+    private boolean expose(CaptureRequest.Builder b, double light, long longest, int boost) {
         int[] caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
         Range<Integer> isos = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         Range<Long> times = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
@@ -853,16 +1144,17 @@ public final class CameraController {
             return false;
         }
         lockExposure(b);
-        double light = (double) seenExposure * seenIso * (seenBoost / 100.0) / DARKER;
-        int iso = isos.clamp((int) Math.round(light / seenExposure));
+        int iso = isos.clamp((int) Math.round(light / longest));
         long time = times.clamp((long) (light / iso));
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
         b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF);
         b.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
         b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, time);
         b.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(33_333_333L, Math.max(time, seenFrameTime)));
-        if (chars.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
-            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100);
+        Range<Integer> boosts = chars.get(
+                CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE);
+        if (boosts != null) {
+            b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boosts.clamp(boost));
         }
         return true;
     }
@@ -872,8 +1164,8 @@ public final class CameraController {
                 @Override
                 public void onCaptureStarted(CameraCaptureSession s, CaptureRequest request,
                         long timestamp, long frameNumber) {
-                    if (burst != null && request.getTag() instanceof Integer) {
-                        burst.kinds.put(timestamp, (Integer) request.getTag());
+                    if (burst != null && Burst.Tag.of(request).photo) {
+                        burst.kinds.put(timestamp, Burst.Tag.of(request).kind);
                         checkBurst();
                     }
                 }
@@ -881,7 +1173,16 @@ public final class CameraController {
                 @Override
                 public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest request,
                         TotalCaptureResult result) {
-                    if (burst == null || !Burst.NORMAL.equals(request.getTag())) {
+                    if (burst == null) {
+                        return;
+                    }
+                    Burst.Tag tag = Burst.Tag.of(request);
+                    Long at = result.get(CaptureResult.SENSOR_TIMESTAMP);
+                    if (burst.raw != null && tag.raw && at != null) {
+                        burst.raw.results.put(at, result);
+                    }
+                    if (!Burst.NORMAL.equals(tag.kind)) {
+                        checkBurst();
                         return;
                     }
                     Long time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
@@ -894,12 +1195,17 @@ public final class CameraController {
                             : Math.round(iso * (boost == null ? 1f : boost / 100f));
                     burst.focal = focal == null ? 0f : focal;
                     burst.aperture = aperture == null ? 0f : aperture;
+                    checkBurst();
                 }
 
                 @Override
                 public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {
                     if (burst != null) {
-                        burst.expected--;
+                        Burst.Tag tag = Burst.Tag.of(r);
+                        burst.expected -= tag.photo ? 1 : 0;
+                        if (burst.raw != null && tag.raw) {
+                            burst.raw.expected--;
+                        }
                         checkBurst();
                     }
                 }
@@ -910,13 +1216,17 @@ public final class CameraController {
                     if (burst != null && reader != null && target.equals(reader.getSurface())) {
                         burst.expected--;
                         checkBurst();
+                    } else if (burst != null && burst.raw != null && rawReader != null
+                            && target.equals(rawReader.getSurface())) {
+                        burst.raw.expected--;
+                        checkBurst();
                     }
                 }
             };
 
     private void checkBurst() {
         final Burst b = burst;
-        if (b == null || b.shots.size() < b.expected) {
+        if (b == null || b.photos() < b.expected || (b.raw != null && !b.raw.isComplete())) {
             return;
         }
         if (b.isLabelled()) {
@@ -936,7 +1246,7 @@ public final class CameraController {
         Burst b = burst;
         burst = null;
         b.settle();
-        if (b.normalCount() > 0) {
+        if (b.normalCount() > 0 || b.jpeg != null) {
             callback.onBurst(b);
         } else {
             b.close();

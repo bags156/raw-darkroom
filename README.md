@@ -3,9 +3,10 @@
 A camera app for the OnePlus 15, built to bring back the colour of the Hasselblad-era OnePlus
 phones.
 
-- **The camera.** Every photo is a burst: 5 to 12 frames are aligned and merged to remove noise,
-  3 much darker ones bring back blown-out highlights, and the result is tone mapped, sharpened
-  and given Natural Colour: accurate hues, believable skin, deep skies, highlights that fade to
+- **The camera.** Every photo is a burst of up to 20 frames, taken as RAW where the phone allows
+  it: normal frames are aligned and merged to remove noise, short ones bring back blown-out
+  highlights and long ones open the shadows. The result is tone mapped, sharpened and given
+  Natural Colour: accurate hues, believable skin, deep skies, highlights that fade to
   white. The viewfinder shows the look live; touch and hold it to see the plain camera image.
 - **Stock-camera conversion.** For shots you still take with the built-in camera (video, or a
   lens ColorOS keeps to itself), the app can save a Natural Colour copy of each one
@@ -16,9 +17,10 @@ phones.
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.5. The photo engine is unit-tested and was tuned on real handheld phone bursts and
-bracketed photos. Taking, processing and saving photos is tested on an Android emulator with
-virtual cameras. It has not been measured or tuned on a OnePlus 15 yet.** See "Known limits".
+**Status: v0.6. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+RAW files from other cameras. Taking, processing and saving photos, RAW bursts included, is tested
+on an Android emulator with virtual cameras. It has not been measured or tuned on a OnePlus 15
+yet.** See "Known limits".
 
 This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
 the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
@@ -55,6 +57,30 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
 
 ## How a photo is made
 
+**With RAW bursts** (the default where the phone allows them):
+
+1. **Capture.** 7 RAW frames in good light and up to 15 in the dark, at the exposure the viewfinder
+   shows; then 2 at an eighth of it for the highlights and 2 or 3 at up to four times it (never
+   longer than an eighth of a second) for the shadows. A few of the phone's ordinary frames are
+   taken in the same instant.
+2. **Merge on the sensor's own numbers.** Movement is measured to a small fraction of a pixel, and
+   the frames are combined without guessing the missing colours of each pixel first: hand shake
+   moves every colour over every spot, so the burst fills them in. Each reading counts by how much
+   light it caught, and readings that disagree with the sharpest frame by more than noise are left
+   out, so moving things leave no ghosts.
+3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
+   lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
+   give, are recognised and replaced; how much the corners darken is worked out from the phone's own
+   picture if it is not reported. Brightness follows the phone's exposure meter.
+4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant. If
+   the view or the colours do not match, the ordinary frames below are used instead, and after two
+   misses in a row that lens stays with them until the next update.
+5. **Night cleaning.** In dim light a small neural network (about 107,000 numbers, in the app, no
+   Internet) removes what noise is left. See `tools/night`.
+6. **Finishing, colour and HDR** as below.
+
+**With ordinary frames**, where a lens has no RAW, or with RAW bursts switched off in the lens test:
+
 1. **Capture.** At the exposure the viewfinder shows: 5 frames in good light, up to 12 in dim
    light, within about a second. Then 3 frames about six times darker. The phone's own noise
    smoothing and sharpening are turned down, because they blur detail that merging can keep.
@@ -68,11 +94,12 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
    bright ones by region, but only as far as the scene needs it.
 5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
-   gentler in harsh light, calmer where colours are already vivid), then an Ultra HDR gain map, so real highlights
-   glow on an HDR screen (Android 14 and later).
+   gentler in harsh light, calmer where colours are already vivid), then an Ultra HDR gain map, so
+   real highlights glow on an HDR screen (Android 14 and later).
 
 This happens in the background, so you can take the next photo meanwhile; an arc circles the
-shutter until it is done. The lens test shows how long your last photo took. If anything goes wrong, the best single frame is saved instead.
+shutter until it is done. The lens test shows how long your last photo took. If anything
+goes wrong, the best single frame is saved instead.
 
 With the flash, or on a camera that cannot stream full-size frames, a photo is one frame, finished
 the same way.
@@ -82,7 +109,8 @@ the same way.
 Settings (•••) → **Lens test**. It lists every camera ColorOS shows the app, with each lens's
 focal length, zoom range, photo sizes, RAW support, night and HDR modes offered to apps, and
 Ultra HDR support, then sums it up in plain words. It also reports how your last photo was made:
-frames merged, highlights recovered, noise, and timing. After you have tapped each zoom button in the
+RAW or not (and why not), frames merged, highlights recovered, noise, and timing. The switch
+**RAW bursts** turns them off and on, and gives every lens a new chance. After you have tapped each zoom button in the
 camera, it also shows which lens each one really used. **Share report** sends the whole thing as
 text.
 
@@ -197,16 +225,20 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 
 The camera:
 
+- **RAW bursts are untested on a OnePlus 15.** Whether ColorOS lets apps have RAW from each lens,
+  whether next to full-size frames, and how long developing takes there is not known yet. The lens
+  test says what happened.
 - **Tuned on other cameras' bursts so far.** Strength of detail, noise cleaning and tone may need
   adjusting for the OnePlus 15. The numbers are in `photo/Style.java`; the "Last photo" part of
   the lens test report says what the engine measured.
-- **Hold still for the burst**, up to about a second in the dark. Movement is handled, but moving
+- **Hold still for the burst**, up to about two seconds in the dark. Movement is handled, but moving
   things are made from fewer frames, so they are noisier.
-- **No portrait blur, and no night mode beyond merging more frames.**
+- **No portrait blur, and no tripod mode** with exposures of several seconds.
 - **No video yet**: VIDEO hands off to the stock camera (convert those shots if you like).
 - **No location in photos yet** (the app has no location permission).
 - **About 12.5 MP photos**, the lenses' normal binned size. The lens test shows whether a full
   50 MP mode is available to apps.
+
 Natural Colour:
 
 - **Tuned by eye, not measured.** Matched photo pairs from a OnePlus 12 or 13 (the same scenes
@@ -254,8 +286,12 @@ The RAW darkroom:
 - `camera/CameraActivity.java`: the camera screen.
 - `camera/CameraController.java`: Camera2: preview, zoom, focus, flash, burst capture.
 - `camera/Burst.java`: a photo's frames, held outside the Java heap.
-- `photo/`: the photo engine, pure Java, unit-tested. `Aligner` and `BurstMerger` make one clean
-  photo from many frames, `Finisher` does noise, detail, tone and colour, `Style` has the dials.
+- `camera/RawBurst.java`, `RawSetup.java`, `RawPolicy.java`: RAW frames, what the camera says about
+  them, and which lenses they work on.
+- `photo/`: the photo engine, pure Java, unit-tested. `RawFlow` and `RawMerger` make one clean
+  photo from RAW frames, `Aligner` and `BurstMerger` from ordinary ones, `NightCleaner` runs the
+  night network, `SameScene` is the self-check, `Finisher` does noise, detail, tone and colour, `Style` has the dials.
+- `tools/night/`: how the night network was trained, to do it again or improve it.
 - `tools/camera-test.sh`: takes photos on an emulator (run by the Camera test workflow).
 - `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.
 - `camera/CaptureSaver.java`: runs the engine, saves to DCIM/Camera with metadata and HDR map.

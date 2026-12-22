@@ -672,7 +672,22 @@ public final class Finisher {
         // look right with their middle tone just below mid-grey; night should stay night.
         double centre = 0.35 * mean + 0.65 * p50;
         double night = style.night;
-        double ev = style.toneMatch * (stopsOf(MID_DAY + (MID_NIGHT - MID_DAY) * night) - centre);
+        double middle = MID_DAY + (MID_NIGHT - MID_DAY) * night;
+        double ev = style.toneMatch * (stopsOf(middle) - centre);
+        // What just filled the sensor becomes this bright, in stops, if nothing else changes.
+        double filled = m.sensorWhite > 0f ? Math.log(m.sensorWhite) / Math.log(2) : 0;
+        if (style.expected > 0f) {
+            // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
+            // where its picture is blown out, ours need not follow.
+            middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
+            double like = style.toneMatch * (stopsOf(middle) - centre);
+            double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
+            ev = Math.min(like, most);
+        }
+        if (m.sensorWhite > 0f) {
+            // What filled the sensor was meant to be bright.
+            ev = Math.max(ev, Math.log(0.6 * (1.0 - 0.75 * night)) / Math.log(2) - filled);
+        }
         ev = Math.max(-1.2, Math.min(style.toneMatch > 0.6f ? 3.5 : 0.8, ev));
         if (faceShare > 0.002f) {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
@@ -919,7 +934,7 @@ public final class Finisher {
                 float n = lumaNoise[l][i];
                 float t = style.denoise * n * Math.min(1f, 0.3f + 0.3f * n);
                 // Very noisy photos also have clumps that pass for detail: ask for more.
-                float strict = 1f + Math.max(0f, Math.min(1.8f, (n - 2.5f) * 0.3f));
+                float strict = 1f + Math.max(0f, Math.min(1.8f, (n - 0.9f) * 0.45f));
                 limit[l][i] = k[l] * strict * t * t;
             }
         }

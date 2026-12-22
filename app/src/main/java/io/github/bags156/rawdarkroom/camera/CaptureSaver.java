@@ -3,9 +3,11 @@ package io.github.bags156.rawdarkroom.camera;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.ColorSpace;
 import android.graphics.Gainmap;
 import android.graphics.ImageDecoder;
+import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
@@ -24,9 +26,13 @@ import io.github.bags156.rawdarkroom.photo.Finisher;
 import io.github.bags156.rawdarkroom.photo.Frame;
 import io.github.bags156.rawdarkroom.photo.Merged;
 import io.github.bags156.rawdarkroom.photo.NaturalLook;
+import io.github.bags156.rawdarkroom.photo.NightCleaner;
 import io.github.bags156.rawdarkroom.photo.Plain;
 import io.github.bags156.rawdarkroom.photo.PreviewLook;
+import io.github.bags156.rawdarkroom.photo.RawFrame;
+import io.github.bags156.rawdarkroom.photo.RawMerger;
 import io.github.bags156.rawdarkroom.photo.Rows;
+import io.github.bags156.rawdarkroom.photo.SameScene;
 import io.github.bags156.rawdarkroom.photo.Scene;
 import io.github.bags156.rawdarkroom.photo.Style;
 
@@ -207,15 +213,32 @@ public final class CaptureSaver {
             throws IOException, InterruptedException {
         long started = SystemClock.elapsedRealtime();
         Style style = style(look, strength);
-        Bitmap photo;
-        String how;
+        Bitmap photo = null;
+        String how = "";
+        if (burst.raw != null) {
+            try {
+                Developed d = develop(app, burst, look, strength, started);
+                photo = d.photo;
+                how = d.how;
+                RawPolicy.worked(app, burst.raw.lens);
+            } catch (RawSetup.Unusable | RuntimeException | OutOfMemoryError e) {
+                // The ordinary frames of the same moment are still there.
+                Log.w(TAG, "RAW not used", e);
+                RawPolicy.failed(app, burst.raw.lens, reason(e), false);
+                how = "RAW not used: " + reason(e) + "\n";
+            }
+        }
         try {
-            Merged merged = merge(burst);
-            long mergedAt = SystemClock.elapsedRealtime();
-            Finisher.Result[] result = new Finisher.Result[1];
-            photo = finish(merged, style, burst.rotation, result);
-            long done = SystemClock.elapsedRealtime();
-            how = describe(burst, merged, result[0], mergedAt - started, done - mergedAt);
+            if (photo == null) {
+                Merged merged = burst.jpeg != null ? decoded(burst.jpeg) : merge(burst);
+                long mergedAt = SystemClock.elapsedRealtime();
+                Finisher.Result[] result = new Finisher.Result[1];
+                style.night = burst.night();
+                style.faces = burst.faces;
+                photo = finish(merged, style, burst.rotation, result);
+                long done = SystemClock.elapsedRealtime();
+                how += describe(burst, merged, result[0], mergedAt - started, done - mergedAt);
+            }
         } catch (RuntimeException | OutOfMemoryError e) {
             // Never lose the photo: save the best frame with the colour look alone.
             Log.e(TAG, "full processing failed", e);
@@ -230,6 +253,83 @@ public final class CaptureSaver {
             return new Saved(uri, thumbnail(b));
         } finally {
             photo.recycle();
+        }
+    }
+
+    private static final class Developed {
+        Bitmap photo;
+        String how;
+    }
+
+    /** Merges and develops the RAW frames, and makes sure the result is the picture it should be. */
+    private static Developed develop(Context app, Burst burst, boolean look, float strength,
+            long started) throws RawSetup.Unusable, InterruptedException {
+        SameScene.Stamp phone = new SameScene.Stamp(burst.jpeg != null ? decoded(burst.jpeg)
+                : new BurstMerger(burst.load(burst.reference(), null), ROWS).finish());
+        RawSetup setup = RawSetup.of(app, burst, phone);
+        int reference = RawMerger.sharpest(setup.info, setup.frames);
+        RawMerger.Outcome o = RawMerger.merge(setup.info, setup.frames, reference, setup.view, ROWS);
+        long mergedAt = SystemClock.elapsedRealtime();
+        String mismatch = SameScene.mismatch(o.merged, phone);
+        if (mismatch != null) {
+            throw new RawSetup.Unusable(mismatch + "; " + setup.notes);
+        }
+        Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
+        style.expected = phone.middle;
+        float dirt = NightCleaner.need(o.merged);
+        long cleaned = 0;
+        if (dirt > 0f) {
+            try {
+                NightCleaner.get().clean(o.merged, dirt, ROWS);
+                // Sharpening would bring out the traces that cleaning leaves in a real sensor's noise.
+                style.detailFine -= 0.45f * dirt * (style.detailFine - 1f);
+                style.detailMedium -= 0.4f * dirt * (style.detailMedium - 1f);
+                cleaned = SystemClock.elapsedRealtime() - mergedAt;
+            } catch (IOException | OutOfMemoryError e) {
+                Log.w(TAG, "no night cleaning", e); // The finisher cleans too, just not as well.
+            }
+        }
+        style.night = burst.night();
+        style.faces = burst.faces;
+        Finisher.Result[] result = new Finisher.Result[1];
+        Developed d = new Developed();
+        d.photo = finish(o.merged, style, burst.rotation, result);
+        long done = SystemClock.elapsedRealtime();
+        int[] kinds = new int[3];
+        for (RawFrame f : setup.frames) {
+            kinds[f.isShort() ? 1 : (f.isLong() ? 2 : 0)]++;
+        }
+        Finisher.Result r = result[0];
+        d.how = String.format(Locale.US, "RAW burst: %d×%d, camera %s at %.2f×, ISO %d, %s s\n"
+                        + "%d normal, %d short, %d long frames; %.0f%% agreed\n"
+                        + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, night %.1f, faces %d, HDR %s\n"
+                        + "Merge %d ms, night cleaning %d ms (%.0f%%), finish %d ms, memory %d of %d MB\n"
+                        + "%s, noise ×%.1f",
+                o.merged.width, o.merged.height, burst.raw.lens, burst.zoom, burst.iso,
+                shutter(burst.exposureNs), kinds[0], kinds[1], kinds[2], 100 * o.agreement,
+                r.noise, r.exposureStops, r.shadowLift, style.night, burst.faces.length,
+                r.gainMap != null ? "yes" : "no", mergedAt - started, cleaned, 100 * dirt,
+                done - mergedAt - cleaned,
+                (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
+                Runtime.getRuntime().maxMemory() >> 20, setup.notes, o.noiseCorrection);
+        return d;
+    }
+
+    private static Merged decoded(byte[] jpeg) throws InterruptedException {
+        try {
+            // The pixels as they are in the file, without the turn its tags ask for.
+            Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (b == null) {
+                throw new IllegalStateException("the camera's JPEG could not be read");
+            }
+            int w = b.getWidth() & ~1;
+            int h = b.getHeight() & ~1;
+            int[] px = new int[w * h];
+            b.getPixels(px, 0, w, 0, 0, w, h);
+            b.recycle();
+            return Merged.fromArgb(px, w, h, ROWS);
+        } catch (OutOfMemoryError e) {
+            throw new IllegalStateException("not enough memory for the camera's JPEG", e);
         }
     }
 
@@ -276,6 +376,18 @@ public final class CaptureSaver {
     }
 
     private static Bitmap plain(Burst burst, Lut3D look) throws InterruptedException {
+        if (burst.jpeg != null) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inMutable = true;
+            Bitmap b = BitmapFactory.decodeByteArray(burst.jpeg, 0, burst.jpeg.length, o);
+            Matrix turn = new Matrix();
+            turn.postRotate(burst.rotation);
+            Bitmap t = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), turn, true);
+            if (look != null && t.isMutable()) {
+                Converter.apply(t, look);
+            }
+            return t;
+        }
         Frame f = burst.load(burst.reference(), null);
         boolean turned = burst.rotation == 90 || burst.rotation == 270;
         Bitmap out = Bitmap.createBitmap(turned ? f.height : f.width, turned ? f.width : f.height,

@@ -98,8 +98,10 @@ final class Aligner {
             for (int dx = -8; dx <= 8; dx++) {
                 double c = cost(ref.l3, ref.w3, ref.h3, alt.l3, 0, 0, ref.w3, ref.h3, dx, dy, 1,
                         Double.MAX_VALUE);
-                // Slightly prefer less movement, so a featureless frame stays put.
-                c *= 1.0 + 0.004 * (Math.abs(dx) + Math.abs(dy));
+                // Prefer less movement, so a featureless frame stays put, and one full of
+                // repeats (a facade, a fence) does not lock on to the wrong one.
+                c = c * (1.0 + 0.004 * (Math.abs(dx) + Math.abs(dy)))
+                        + 0.3 * ref.w3 * ref.h3 * (Math.abs(dx) + Math.abs(dy));
                 if (c < best) {
                     best = c;
                     bestX = dx;
@@ -167,7 +169,7 @@ final class Aligner {
                     int by = gy;
                     // Moving away from the guess must pay for itself, so noise in flat areas
                     // does not scatter the field.
-                    double step = 0.006 * tw * ((th + skip - 1) / skip);
+                    double step = 0.015 * tw * ((th + skip - 1) / skip);
                     for (int dy = -radius; dy <= radius; dy++) {
                         for (int dx = -radius; dx <= radius; dx++) {
                             if (dx == 0 && dy == 0) {
