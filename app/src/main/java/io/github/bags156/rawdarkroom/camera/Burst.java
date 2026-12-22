@@ -1,0 +1,235 @@
+package io.github.bags156.rawdarkroom.camera;
+
+import android.hardware.DataSpace;
+import android.media.Image;
+import android.os.Build;
+import android.os.SharedMemory;
+import android.system.ErrnoException;
+
+import io.github.bags156.rawdarkroom.photo.Frame;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The frames of one photo on their way from the camera to the photo engine. Pixels live in shared
+ * memory, outside the app's limited Java heap, so a long burst (some 20 MB a frame) is no
+ * problem. Filled on the camera thread, then handed over whole; {@link #close} frees it.
+ */
+public final class Burst {
+
+    static final Integer NORMAL = 0;
+    static final Integer DARK = 1;
+
+    /** One frame in memory. */
+    static final class Shot {
+        private SharedMemory memory;
+        private ByteBuffer pixels;
+        long timestamp;
+        long crispness;
+        /** Average brightness, 0..255. */
+        float brightness;
+        boolean dark;
+    }
+
+    final int width;
+    final int height;
+    /** Clockwise turn that makes the photo upright: 0, 90, 180 or 270. */
+    final int rotation;
+    final long time;
+    final List<Shot> shots = new ArrayList<>();
+
+    /** Frames still expected; lowered when the camera drops one. */
+    int expected;
+    /** All frames are in, and only their labels are missing. */
+    boolean waiting;
+    /** Which kind of frame each sensor timestamp belongs to. */
+    final Map<Long, Integer> kinds = new HashMap<>();
+
+    // Capture details, for the photo's metadata and the lens test.
+    long exposureNs;
+    int iso;
+    float focal;
+    float aperture;
+    boolean flash;
+    String cameraId = "";
+    float zoom = 1f;
+
+    Burst(int width, int height, int rotation, long time) {
+        this.width = width;
+        this.height = height;
+        this.rotation = rotation;
+        this.time = time;
+    }
+
+    /** Copies a camera image in. The image can be closed straight afterwards. */
+    void add(Image image) throws ErrnoException {
+        if (image.getWidth() != width || image.getHeight() != height) {
+            throw new IllegalArgumentException("unexpected frame size");
+        }
+        Shot shot = new Shot();
+        int cw = width / 2;
+        int ch = height / 2;
+        int size = width * height + 2 * cw * ch;
+        shot.memory = SharedMemory.create("burst", size);
+        try {
+            shot.pixels = shot.memory.mapReadWrite();
+            ByteBuffer out = shot.pixels;
+            boolean studioRange = isStudioRange(image);
+            byte[] row = new byte[width];
+            long light = 0;
+            long looked = 0;
+
+            Image.Plane plane = image.getPlanes()[0];
+            ByteBuffer in = plane.getBuffer();
+            int stride = plane.getRowStride();
+            for (int r = 0; r < height; r++) {
+                in.position(r * stride);
+                in.get(row, 0, width);
+                if (studioRange) {
+                    widen(row, width, 16, 255f / 219f, 0);
+                }
+                out.put(row, 0, width);
+                if (r % Frame.CRISP_ROWS == 0) {
+                    shot.crispness += Frame.crispness(row, 0, width);
+                    for (int x = 0; x < width; x += 8) {
+                        light += row[x] & 0xFF;
+                        looked++;
+                    }
+                }
+            }
+            shot.brightness = light / (float) looked;
+            byte[] line = new byte[cw];
+            for (int p = 1; p <= 2; p++) {
+                plane = image.getPlanes()[p];
+                in = plane.getBuffer();
+                stride = plane.getRowStride();
+                int step = plane.getPixelStride();
+                byte[] raw = new byte[(cw - 1) * step + 1];
+                for (int r = 0; r < ch; r++) {
+                    in.position(r * stride);
+                    in.get(raw, 0, raw.length);
+                    for (int x = 0, i = 0; x < cw; x++, i += step) {
+                        line[x] = raw[i];
+                    }
+                    if (studioRange) {
+                        widen(line, cw, 128, 255f / 224f, 128);
+                    }
+                    out.put(line, 0, cw);
+                }
+            }
+        } catch (ErrnoException | RuntimeException e) {
+            release(shot);
+            throw e;
+        }
+        shot.timestamp = image.getTimestamp();
+        shots.add(shot);
+    }
+
+    /** Video-style 16..235 levels, which a few phones use for these frames too. */
+    private static boolean isStudioRange(Image image) {
+        return Build.VERSION.SDK_INT >= 33
+                && DataSpace.getRange(image.getDataSpace()) == DataSpace.RANGE_LIMITED;
+    }
+
+    private static void widen(byte[] v, int count, int from, float scale, int to) {
+        for (int i = 0; i < count; i++) {
+            int x = Math.round(((v[i] & 0xFF) - from) * scale) + to;
+            v[i] = (byte) (x < 0 ? 0 : Math.min(255, x));
+        }
+    }
+
+    /** True once the camera has said which kind every received frame is. */
+    boolean isLabelled() {
+        for (Shot s : shots) {
+            if (!kinds.containsKey(s.timestamp)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Sorts out which frames are the dark ones. The camera's labels decide, but a frame that is
+     * plainly darker than the first one, labelled or not, must never be averaged in as a normal
+     * one: labels can come late, and exposure changes can land a frame early.
+     */
+    void settle() {
+        float usual = 0f;
+        for (Shot s : shots) {
+            if (NORMAL.equals(kinds.get(s.timestamp))) {
+                usual = Math.max(usual, s.brightness);
+            }
+        }
+        if (usual == 0f && !shots.isEmpty()) {
+            usual = shots.get(0).brightness; // Normal frames are always taken first.
+        }
+        for (Shot s : shots) {
+            s.dark = DARK.equals(kinds.get(s.timestamp)) || s.brightness < 0.75f * usual;
+        }
+    }
+
+    int normalCount() {
+        int n = 0;
+        for (Shot s : shots) {
+            if (!s.dark) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** The crispest normally exposed frame, leaning slightly towards the moment of the press. */
+    Shot reference() {
+        Shot best = null;
+        double bestScore = -1;
+        int i = 0;
+        for (Shot s : shots) {
+            if (!s.dark) {
+                double score = s.crispness * (1.0 - 0.01 * i);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = s;
+                }
+                i++;
+            }
+        }
+        return best;
+    }
+
+    /** Copies a frame into {@code into}, or into a new one if that is null. */
+    Frame load(Shot shot, Frame into) {
+        Frame f = into != null ? into : new Frame(width, height);
+        ByteBuffer in = shot.pixels.duplicate();
+        in.position(0);
+        in.get(f.y);
+        in.get(f.cb);
+        in.get(f.cr);
+        return f;
+    }
+
+    /** Frees one frame's memory as soon as it has been used. */
+    void free(Shot shot) {
+        release(shot);
+    }
+
+    void close() {
+        for (Shot s : shots) {
+            release(s);
+        }
+    }
+
+    private static void release(Shot s) {
+        if (s.pixels != null) {
+            SharedMemory.unmap(s.pixels);
+            s.pixels = null;
+        }
+        if (s.memory != null) {
+            s.memory.close();
+            s.memory = null;
+        }
+    }
+}

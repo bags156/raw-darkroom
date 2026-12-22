@@ -93,9 +93,9 @@ public class LensTestActivity extends Activity {
         details.setTextIsSelectable(true);
         content.addView(details, Ui.matchWidth(this, 8));
 
-        TextView note = Ui.text(this, "Tip: in the camera, tap each zoom button for a second, then "
-                + "come back here. \"Seen in the viewfinder\" then shows which lens each one really "
-                + "used.", 13, Ui.TEXT_3, false);
+        TextView note = Ui.text(this, "Tip: in the camera, tap each zoom button for a second and "
+                + "take a photo, then come back here. The report then shows which lens each button "
+                + "really used, and how the photo was processed.", 13, Ui.TEXT_3, false);
         note.setGravity(Gravity.START);
         content.addView(note, Ui.matchWidth(this, 18));
 
@@ -107,8 +107,11 @@ public class LensTestActivity extends Activity {
         super.onResume();
         final CameraManager manager = getSystemService(CameraManager.class);
         final String seen = AutoSettings.prefs(this).getString(CameraActivity.KEY_LENSES_SEEN, "");
+        final String last = AutoSettings.prefs(this).getString(CaptureSaver.KEY_LAST_REPORT, "");
         new Thread(() -> {
             String[] out = build(manager, seen);
+            out[0] += "\n\nLast photo:\n" + (last == null || last.isEmpty()
+                    ? "none yet (take one in the camera first)" : last);
             ui.post(() -> {
                 if (isDestroyed()) {
                     return;

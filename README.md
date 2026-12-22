@@ -3,9 +3,10 @@
 A camera app for the OnePlus 15, built to bring back the colour of the Hasselblad-era OnePlus
 phones.
 
-- **The camera.** Natural Colour live in the viewfinder and on every photo: accurate hues,
-  restrained saturation, believable skin, quieter greens, deep skies, highlights that fade to
-  white. Touch and hold the viewfinder to see the photo without it.
+- **The camera.** Every photo is a burst: 5 to 12 frames are aligned and merged to remove noise,
+  3 much darker ones bring back blown-out highlights, and the result is tone mapped, sharpened
+  and given Natural Colour: accurate hues, believable skin, deep skies, highlights that fade to
+  white. The viewfinder shows the look live; touch and hold it to see the plain camera image.
 - **Stock-camera conversion.** For shots you still take with the built-in camera (video, or a
   lens ColorOS keeps to itself), the app can save a Natural Colour copy of each one
   automatically.
@@ -15,9 +16,9 @@ phones.
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.3. The colour maths are unit-tested and were checked on sample photos on a desktop
-JVM; the app compiles and builds in CI. The camera has not yet been run on a phone.** See
-"Known limits", and run the **Lens test** first.
+**Status: v0.4. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+bracketed photos. Taking, processing and saving photos is tested on an Android emulator with
+virtual cameras. It has not been measured or tuned on a OnePlus 15 yet.** See "Known limits".
 
 This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
 the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
@@ -52,11 +53,35 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
   are ColorOS's and open the stock camera. A launcher can open Raw Darkroom instead (it answers
   "open the camera" requests).
 
+## How a photo is made
+
+1. **Capture.** At the exposure the viewfinder shows: 5 frames in good light, up to 12 in dim
+   light, within about a second. Then 3 frames about six times darker. The phone's own noise
+   smoothing and sharpening are turned down, because they blur detail that merging can keep.
+2. **Merge.** The crispest frame leads. Every other frame is lined up with it, coarse to fine, in
+   tiles, and averaged in only where it agrees with the leader to within the noise, which is
+   measured from the burst itself. Whatever moved keeps the leader's version, so no ghosts.
+3. **Highlights.** Where the photo is blown out, the darker frames fill in what was really there.
+   How much darker they are is measured from the pictures rather than taken on trust.
+4. **Finishing.** Leftover colour blotches are cleaned (both colour axes together, so hues do not
+   shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
+   noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
+   bright ones by region, but only as far as the scene needs it.
+5. **Colour and HDR.** Contrast, colour and the Natural look, then an Ultra HDR gain map, so real
+   highlights glow on an HDR screen (Android 14 and later).
+
+This happens in the background, so you can take the next photo meanwhile; an arc circles the
+shutter until it is done. The lens test shows how long your last photo took. If anything goes wrong, the best single frame is saved instead.
+
+With the flash, or on a camera that cannot stream full-size frames, a photo is one frame, finished
+the same way.
+
 ## Lens test
 
 Settings (•••) → **Lens test**. It lists every camera ColorOS shows the app, with each lens's
 focal length, zoom range, photo sizes, RAW support, night and HDR modes offered to apps, and
-Ultra HDR support, then sums it up in plain words. After you have tapped each zoom button in the
+Ultra HDR support, then sums it up in plain words. It also reports how your last photo was made:
+frames merged, highlights recovered, noise, and timing. After you have tapped each zoom button in the
 camera, it also shows which lens each one really used. **Share report** sends the whole thing as
 text.
 
@@ -160,16 +185,16 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 
 The camera:
 
-- **Single-frame photos.** The stock camera merges several frames for its detail, HDR and night
-  shots; Android does not give apps that processing, so in dim light photos will be noisier than
-  the stock camera's. The lens test shows whether ColorOS offers apps a Night or HDR mode.
+- **Tuned on other cameras' bursts so far.** Strength of detail, noise cleaning and tone may need
+  adjusting for the OnePlus 15. The numbers are in `photo/Style.java`; the "Last photo" part of
+  the lens test report says what the engine measured.
+- **Hold still for the burst**, up to about a second in the dark. Movement is handled, but moving
+  things are made from fewer frames, so they are noisier.
+- **No portrait blur, and no night mode beyond merging more frames.**
 - **No video yet**: VIDEO hands off to the stock camera (convert those shots if you like).
 - **No location in photos yet** (the app has no location permission).
 - **About 12.5 MP photos**, the lenses' normal binned size. The lens test shows whether a full
   50 MP mode is available to apps.
-- **Not yet run on a phone.** If the viewfinder appears sideways or stretched, or a zoom button
-  does nothing, the lens test report is the thing to send.
-
 Natural Colour:
 
 - **Tuned by eye, not measured.** Matched photo pairs from a OnePlus 12 or 13 (the same scenes
@@ -214,9 +239,13 @@ The RAW darkroom:
 - `auto/Scanner.java`: finds new camera photos and converts the ones not handled yet.
 - `auto/Converter.java`: decode, apply the table across the cores, save the copy.
 - `camera/CameraActivity.java`: the camera screen.
-- `camera/CameraController.java`: Camera2: preview, zoom, focus, flash, capture.
+- `camera/CameraController.java`: Camera2: preview, zoom, focus, flash, burst capture.
+- `camera/Burst.java`: a photo's frames, held outside the Java heap.
+- `photo/`: the photo engine, pure Java, unit-tested. `Aligner` and `BurstMerger` make one clean
+  photo from many frames, `Finisher` does noise, detail, tone and colour, `Style` has the dials.
+- `tools/camera-test.sh`: takes photos on an emulator (run by the Camera test workflow).
 - `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.
-- `camera/CaptureSaver.java`: decode, apply the look, save to DCIM/Camera.
+- `camera/CaptureSaver.java`: runs the engine, saves to DCIM/Camera with metadata and HDR map.
 - `camera/LensCatalog.java`, `camera/LensTestActivity.java`: lenses, zoom stops, the lens test.
 - `HomeActivity.java`, `CompareActivity.java`, `ui/`: settings and the before/after screens.
 - `Media.java`: decoding and saving through MediaStore, metadata copying.
