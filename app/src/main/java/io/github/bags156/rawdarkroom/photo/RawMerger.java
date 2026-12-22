@@ -46,6 +46,8 @@ public final class RawMerger {
     private final int[] offY = new int[4];
     /** Exposure of the darkest frame, which sets how bright a highlight can be told apart. */
     private float shortest = 1f;
+    /** White balance of the four planes. */
+    private final float[] balance = new float[4];
     private float floor;
     private float gain = 1f;
     private float corrected = 1f;
@@ -99,6 +101,9 @@ public final class RawMerger {
         }
         for (RawFrame f : frames) {
             shortest = Math.min(shortest, f.exposure);
+        }
+        for (int c = 0; c < 4; c++) {
+            balance[c] = info.gains[info.cfa[info.planes()[c]]];
         }
     }
 
@@ -489,6 +494,10 @@ public final class RawMerger {
         final float[] level = new float[size];
         final float[] rough = new float[size];
         survey(base, level, rough, hn);
+        final float[][] steady = new float[4][size];
+        for (int c = 0; c < 4; c++) {
+            calm(base[c], steady[c], hn);
+        }
         for (int k = 0; k < frames.length; k++) {
             RawFrame f = frames[k];
             float[][] p = base;
@@ -510,10 +519,18 @@ public final class RawMerger {
                 float[] n = num[c];
                 float[] d = den[c];
                 byte[] lost = blown[c];
+                float[] calm = steady[c];
                 for (int i = 0; i < size; i++) {
                     float v = in[i];
                     float wt = t == null ? 1f : t[i] * (1f / 100f);
-                    if (v >= full) {
+                    // Whether a spot is blown out is judged without its noise: leaving out only
+                    // the readings that noise pushed up would make what remains too dark. Only a
+                    // reading at the very end of the scale speaks for itself.
+                    float near = calm[i];
+                    if (v > near && (v * e > 0.97f || (e < 0.9f && near > 0.85f))) {
+                        near = v;
+                    }
+                    if (near >= full) {
                         if (darkest && wt > 0f) {
                             lost[i] = 1;
                         }
@@ -523,7 +540,7 @@ public final class RawMerger {
                         continue;
                     }
                     // Fade out just below clipping, so the change of frames never shows.
-                    float left = (full - v) * e * 12f;
+                    float left = (full - near) * e * 12f;
                     if (left < 1f) {
                         wt *= left;
                     }
@@ -535,6 +552,7 @@ public final class RawMerger {
             }
         }
         float top = 0.95f / shortest;
+        boolean guessed = false;
         for (int c = 0; c < 4; c++) {
             int unknown = 0;
             for (int i = 0; i < size; i++) {
@@ -549,8 +567,13 @@ public final class RawMerger {
             }
             if (unknown > 0) {
                 guess(base[c], den[c], blown[c], hn);
+                guessed = true;
             }
         }
+        if (guessed) {
+            whiten(base, den, blown);
+        }
+        defringe(base, level, rough, hn);
         for (int i = 0; i < size; i += 7) {
             stats[2] += den[1][i] * (shots[own] * Math.max(0f, level[i]) + reads[own]);
             stats[3]++;
@@ -609,6 +632,77 @@ public final class RawMerger {
                 return;
             }
         }
+    }
+
+    /** Where a colour had to be guessed it must not tint: raise it to the strongest of the cell. */
+    private void whiten(float[][] base, float[][] den, byte[][] blown) {
+        for (int i = 0; i < base[0].length; i++) {
+            float most = 0f;
+            boolean any = false;
+            for (int c = 0; c < 4; c++) {
+                any |= den[c][i] <= 0f && blown[c][i] == 0;
+                most = Math.max(most, base[c][i] * balance[c]);
+            }
+            for (int c = 0; any && c < 4; c++) {
+                if (den[c][i] <= 0f && blown[c][i] == 0) {
+                    base[c][i] = Math.max(base[c][i], most / balance[c]);
+                }
+            }
+        }
+    }
+
+    /**
+     * Takes false colours off fine detail. Red, green and blue are read in different places, so
+     * an edge finer than a cell can look coloured; true colours reach over more than one cell.
+     */
+    private void defringe(float[][] base, float[] level, float[] rough, int hn) {
+        int size = hn * cw;
+        float[] green = new float[size];
+        for (int i = 0; i < size; i++) {
+            green[i] = Math.max(0f, 0.5f * (base[1][i] + base[2][i])) + floor;
+        }
+        float[] near = new float[9];
+        for (int c = 0; c < 4; c += 3) {
+            float[] p = base[c];
+            float[] share = new float[size];
+            for (int i = 0; i < size; i++) {
+                share[i] = (Math.max(0f, p[i]) + floor) / green[i];
+            }
+            for (int r = 1; r < hn - 1; r++) {
+                for (int x = 1; x < cw - 1; x++) {
+                    int o = r * cw + x;
+                    float l = level[o] + 4f * floor;
+                    float busy = rough[o] / (0.004f * l * l) - 0.5f;
+                    if (busy <= 0f) {
+                        continue;
+                    }
+                    int n = 0;
+                    for (int j = o - cw; j <= o + cw; j += cw) {
+                        near[n++] = share[j - 1];
+                        near[n++] = share[j];
+                        near[n++] = share[j + 1];
+                    }
+                    float want = median(near) * green[o] - floor;
+                    p[o] += (want - p[o]) * Math.min(1f, busy);
+                }
+            }
+        }
+    }
+
+    /** The middle one of nine, which are shuffled on the way. */
+    private static float median(float[] v) {
+        for (int i = 0; i < 5; i++) {
+            int least = i;
+            for (int j = i + 1; j < 9; j++) {
+                if (v[j] < v[least]) {
+                    least = j;
+                }
+            }
+            float t = v[i];
+            v[i] = v[least];
+            v[least] = t;
+        }
+        return v[4];
     }
 
     /** Sums over a square around each cell. */
@@ -721,6 +815,21 @@ public final class RawMerger {
         }
     }
 
+    /** Average over 3x3 cells. */
+    private void calm(float[] p, float[] out, int hn) {
+        for (int r = 0; r < hn; r++) {
+            int u = (r > 0 ? r - 1 : r) * cw;
+            int o = r * cw;
+            int d = (r < hn - 1 ? r + 1 : r) * cw;
+            for (int x = 0; x < cw; x++) {
+                int l = x > 0 ? x - 1 : x;
+                int q = x < cw - 1 ? x + 1 : x;
+                out[o + x] = (p[u + l] + p[u + x] + p[u + q] + p[o + l] + p[o + x] + p[o + q]
+                        + p[d + l] + p[d + x] + p[d + q]) * (1f / 9f);
+            }
+        }
+    }
+
     /** Brightness of the reference and how much it varies from cell to cell. */
     private void survey(float[][] p, float[] level, float[] rough, int hn) {
         float[] g = new float[level.length];
@@ -763,7 +872,7 @@ public final class RawMerger {
                 float d;
                 if (y >= fullB) {
                     // Blown out here: fine as long as the reference is bright as well.
-                    d = Math.min(0f, x - 0.75f * fullB);
+                    d = x >= fullA ? 0f : Math.min(0f, x - 0.75f * fullB);
                 } else if (x >= fullA) {
                     d = Math.min(0f, y - 0.80f * fullA);
                 } else {
@@ -868,11 +977,6 @@ public final class RawMerger {
                 }
                 for (int x = start; x < end; x++) {
                     float v = s.v[o + x];
-                    if (v >= full) {
-                        worth[o + x] = 0f;
-                        value[o + x] = 0f;
-                        continue;
-                    }
                     float t = (x - start) * (0.5f / NODE);
                     float gx = (x - a[0] - (b[0] - a[0]) * t - 0.5f) * 0.5f;
                     float gy = (y - a[1] - (b[1] - a[1]) * t - 0.5f) * 0.5f - h0;
@@ -894,14 +998,20 @@ public final class RawMerger {
                             continue;
                         }
                     }
-                    float left = (full - v) * e * 12f;
-                    if (left < 1f) {
-                        wt *= left;
-                    }
                     float[] p = (x & 1) == 0 ? even : odd;
                     float c = (p[i] + (p[i + x1] - p[i]) * fx) * (1f - fy)
                             + (p[j] + (p[j + x1] - p[j]) * fx) * fy;
                     c = c > 0f ? c : 0f;
+                    // Again judged by the clean colour, not by the reading's own noise.
+                    float left = (full - c) * e * 12f;
+                    if (left <= 0f || v * e > 0.985f) {
+                        worth[o + x] = 0f;
+                        value[o + x] = 0f;
+                        continue;
+                    }
+                    if (left < 1f) {
+                        wt *= left;
+                    }
                     wt *= (c + floor) / (shot * c + read);
                     value[o + x] = wt * (v + floor);
                     worth[o + x] = wt * (c + floor);
@@ -1037,16 +1147,25 @@ public final class RawMerger {
                     float ratio = weight[o] > 0f ? sum[o] / weight[o] : 1f;
                     ratio = ratio < 0f ? 0f : (ratio > 12f ? 12f : ratio);
                     float peak = 0f;
+                    float filling = 0f;
                     for (int p = 0; p < 4; p++) {
                         float[] q = base[p];
                         float v = (q[i] + (q[i + x1] - q[i]) * fx) * (1f - fy)
                                 + (q[j] + (q[j + x1] - q[j]) * fx) * fy;
                         peak = v > peak ? v : peak;
+                        filling += p == 1 || p == 2 ? 0.5f * v : 0f;
                         c[p] = ((v + floor) * ratio - floor) * (near[p] + (far[p] - near[p]) * t);
                     }
                     float red = c[0] * info.gains[0];
                     float green = 0.5f * (c[1] + c[2]) * info.gains[1];
                     float blue = c[3] * info.gains[2];
+                    // Green fills up first. Where it just did, a pink tint is green light lost
+                    // at an edge, not a colour that was there.
+                    float missing = Math.min(red, blue) - green;
+                    if (missing > 0f && filling > 0.75f && filling < 1.5f) {
+                        green += missing * Math.min(1f, Math.min((filling - 0.75f) * 8f,
+                                (1.5f - filling) * 5f));
+                    }
                     // Too bright even for the darkest frame: its colour is unknown, so white.
                     float lost = (peak / top - 0.86f) * 12f;
                     if (lost > 0f) {

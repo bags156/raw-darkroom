@@ -281,6 +281,9 @@ public final class CaptureSaver {
         if (dirt > 0f) {
             try {
                 NightCleaner.get().clean(o.merged, dirt, ROWS);
+                // Sharpening would bring out the traces that cleaning leaves in a real sensor's noise.
+                style.detailFine -= 0.45f * dirt * (style.detailFine - 1f);
+                style.detailMedium -= 0.4f * dirt * (style.detailMedium - 1f);
                 cleaned = SystemClock.elapsedRealtime() - mergedAt;
             } catch (IOException | OutOfMemoryError e) {
                 Log.w(TAG, "no night cleaning", e); // The finisher cleans too, just not as well.

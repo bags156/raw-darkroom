@@ -24,3 +24,12 @@ python3 tools/night/export.py net.pt \
 
 `pictures.txt` lists one `.hdr` or `.png` per line. Training takes about 70 minutes on two
 processor cores; no graphics card is needed.
+
+## How well it does
+
+On 20 scenes it had never seen, dimmed to ISO 1600 and taken as 12 simulated frames, finished photos
+came out closer to the noise-free scene than with the app's older cleaning: 28.6 dB instead of
+26.6 dB on average (structural similarity 0.82 instead of 0.75). All 20 improved in structure, 19 of
+20 in dB. On a real handheld RAW burst from another phone it removes the speckles the old cleaning
+left, but the sensor's own faint stripes, which the training data does not have, can leave slight
+traces, so photos cleaned this way are sharpened less.

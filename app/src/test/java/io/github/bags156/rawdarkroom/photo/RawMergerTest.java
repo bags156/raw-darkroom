@@ -263,6 +263,35 @@ public class RawMergerTest {
         assertEquals(p[1], p[2], 2f);
     }
 
+    /** A white lamp far beyond even the short frames, and a white wall just past the normal ones. */
+    @Test
+    public void lampsAndWindowsAreWhiteNotPink() throws Exception {
+        RawInfo info = info(0);
+        Scene lamp = (x, y, c) -> {
+            double d = Math.hypot(x - 420, y - 240);
+            float v = d < 60 ? 40f : (x < 200 && (x % 24) > 3 && (y % 40) > 3 ? 1.4f : 0.03f);
+            c[0] = v / 2f;
+            c[1] = v;
+            c[2] = v / 1.667f;
+        };
+        RawFrame[] f = new RawFrame[8];
+        Random shake = new Random(9);
+        for (int k = 0; k < f.length; k++) {
+            f[k] = shoot(info, lamp, k == 0 ? 0 : shake.nextGaussian() * 3,
+                    k == 0 ? 0 : shake.nextGaussian() * 3, k < 6 ? 1f : 0.125f, 1.5e-3, 6e-5, 1, 70 + k);
+        }
+        RawMerger.Outcome o = RawMerger.merge(info, f, 0, RawView.whole(info), ROWS);
+        int pink = 0;
+        for (int y = 24; y < H - 24; y++) {
+            for (int x = 24; x < W - 24; x++) {
+                float[] p = pixel(o.merged, x, y);
+                boolean bright = Math.max(p[0], p[2]) > 200;
+                pink += bright && Math.min(p[0], p[2]) - p[1] > 25 ? 1 : 0;
+            }
+        }
+        assertTrue(pink + " pink pixels", pink < 150);
+    }
+
     @Test
     public void lensShadingIsUndone() throws Exception {
         RawInfo info = info(0);
