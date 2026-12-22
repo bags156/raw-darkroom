@@ -729,6 +729,14 @@ public final class BurstMerger {
             return b;
         }
 
+        int dxAt(int x, int y) {
+            return dx[(y / BLOCK) * cols + x / BLOCK];
+        }
+
+        int dyAt(int x, int y) {
+            return dy[(y / BLOCK) * cols + x / BLOCK];
+        }
+
         /**
          * Copies the other frame into place over half-size rows {@code top..bottom}: brightness
          * for twice as many full rows, colour for those rows. Past the frame's edge the nearest

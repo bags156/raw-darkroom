@@ -919,7 +919,7 @@ public final class Finisher {
                 float n = lumaNoise[l][i];
                 float t = style.denoise * n * Math.min(1f, 0.3f + 0.3f * n);
                 // Very noisy photos also have clumps that pass for detail: ask for more.
-                float strict = 1f + Math.max(0f, Math.min(1.8f, (n - 2.5f) * 0.3f));
+                float strict = 1f + Math.max(0f, Math.min(1.8f, (n - 0.9f) * 0.45f));
                 limit[l][i] = k[l] * strict * t * t;
             }
         }

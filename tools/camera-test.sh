@@ -48,6 +48,20 @@ shoot() {
 shoot back
 shoot back-again
 
+# The same without RAW, which many phones will use. The switch lives in the lens test; here it is
+# set directly, because that screen is not open to other programs.
+PREFS=/data/data/$PKG/shared_prefs/natural_colour.xml
+adb shell am force-stop "$PKG"
+adb root > /dev/null; sleep 3; adb wait-for-device
+adb shell "sed -i 's#</map>#<boolean name=\"raw_wanted\" value=\"false\" /></map>#; s#<map />#<map><boolean name=\"raw_wanted\" value=\"false\" /></map>#' $PREFS"
+adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+sleep 6
+shoot back-without-raw
+adb shell am force-stop "$PKG"
+adb shell "sed -i '/raw_wanted/s#<boolean name=\"raw_wanted\" value=\"false\" />##' $PREFS"
+adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+sleep 6
+
 # Leave the app right after pressing the shutter: the photo must still be saved.
 before=$(count)
 adb shell "input keyevent KEYCODE_CAMERA; input keyevent KEYCODE_HOME"
@@ -85,8 +99,16 @@ grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tai
 if grep -q "FATAL EXCEPTION" "$OUT/log.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/log.txt" | grep -q "$PKG"; then
   fail "the app crashed"
 fi
-if [ "${EXPECT_DARK:-0}" = 1 ] && ! grep -qE "[1-3] of 3 dark frames used" "$OUT/log.txt"; then
-  fail "the darker frames were not recognised or not used"
+if [ "${EXPECT_DARK:-0}" = 1 ]; then
+  grep -qE "[1-3] of 3 dark frames used" "$OUT/log.txt" \
+    || fail "the darker frames were not recognised or not used"
+  grep -qE "RAW burst: " "$OUT/log.txt" || fail "no RAW burst was developed"
+  grep -qE "normal, [1-9] short, [1-9] long frames" "$OUT/log.txt" \
+    || fail "the RAW burst lacks its short or long frames"
+fi
+if grep -q "RAW not used" "$OUT/log.txt"; then
+  echo "note: a RAW burst was set aside:"
+  grep -A12 "RAW not used" "$OUT/log.txt" | head -40
 fi
 if grep -q "full processing failed" "$OUT/log.txt"; then
   fail "the photo engine failed and a plain frame was saved"
