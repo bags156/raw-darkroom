@@ -69,7 +69,9 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    light it caught, and readings that disagree with the sharpest frame by more than noise are left
    out, so moving things leave no ghosts.
 3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
-   lens distortion and zoom, all from what the camera reports.
+   lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
+   give, are recognised and replaced; how much the corners darken is worked out from the phone's own
+   picture if it is not reported. Brightness follows the phone's exposure meter.
 4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant. If
    the view or the colours do not match, the ordinary frames below are used instead, and after two
    misses in a row that lens stays with them until the next update.

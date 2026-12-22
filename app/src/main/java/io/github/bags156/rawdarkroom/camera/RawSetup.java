@@ -15,10 +15,13 @@ import android.util.Pair;
 import android.util.Rational;
 import android.util.SizeF;
 
+import io.github.bags156.rawdarkroom.photo.Falloff;
 import io.github.bags156.rawdarkroom.photo.RawColour;
 import io.github.bags156.rawdarkroom.photo.RawFrame;
 import io.github.bags156.rawdarkroom.photo.RawInfo;
+import io.github.bags156.rawdarkroom.photo.RawMerger;
 import io.github.bags156.rawdarkroom.photo.RawView;
+import io.github.bags156.rawdarkroom.photo.SameScene;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -40,10 +43,15 @@ final class RawSetup {
     /** For the report. */
     String notes = "";
 
+    /** The phone does not say how dark the corners get. */
+    private boolean findFalloff;
+    /** Share of the sensor's width in the photo. */
+    private double shown;
+
     private RawSetup() {
     }
 
-    static RawSetup of(Context context, Burst burst) throws Unusable {
+    static RawSetup of(Context context, Burst burst, SameScene.Stamp phone) throws Unusable {
         RawBurst raw = burst.raw;
         List<RawBurst.Shot> shots = new ArrayList<>();
         List<TotalCaptureResult> results = new ArrayList<>();
@@ -83,6 +91,11 @@ final class RawSetup {
             throw new Unusable("RAW exposures do not match");
         }
         setup.describe(context, burst, raw, first);
+        if (setup.findFalloff) {
+            RawFrame frame = setup.frames[RawMerger.sharpest(setup.info, setup.frames)];
+            setup.notes += String.format(Locale.US, ", corners ×%.2f found",
+                    Falloff.fit(setup.info, frame, phone, setup.shown));
+        }
         return setup;
     }
 
@@ -209,9 +222,12 @@ final class RawSetup {
     private void shading(CameraCharacteristics c, CaptureResult r) {
         LensShadingMap map = r.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP);
         Boolean applied = c.get(CameraCharacteristics.SENSOR_INFO_LENS_SHADING_APPLIED);
-        if (map == null || Boolean.TRUE.equals(applied) || map.getColumnCount() < 2
-                || map.getRowCount() < 2) {
-            notes += Boolean.TRUE.equals(applied) ? " shading done" : " no shading map";
+        if (Boolean.TRUE.equals(applied)) {
+            notes += " shading done";
+            return;
+        }
+        if (map == null || map.getColumnCount() < 2 || map.getRowCount() < 2 || isEmpty(map)) {
+            findFalloff = true;
             return;
         }
         info.shadingCols = map.getColumnCount();
@@ -233,10 +249,22 @@ final class RawSetup {
         }
     }
 
+    /** A map of nothing but ones was never measured. */
+    private static boolean isEmpty(LensShadingMap map) {
+        float[] g = new float[map.getGainFactorCount()];
+        map.copyGainFactors(g, 0);
+        for (float v : g) {
+            if (Math.abs(v - 1f) > 0.02f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** The part of the sensor the viewfinder showed, with the lens's bending removed. */
     private void view(Context context, Burst burst, RawBurst raw, CameraCharacteristics c,
             CaptureResult r) throws Unusable {
-        double shown = 1.0 / Math.max(1f, burst.zoom);
+        shown = 1.0 / Math.max(1f, burst.zoom);
         if (c != raw.chars) {
             double lens = angle(c);
             double main = angle(raw.chars);

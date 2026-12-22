@@ -42,18 +42,18 @@ public class SameSceneTest {
 
     @Test
     public void differentToneAndNoiseIsStillTheSameScene() throws Exception {
-        assertNull(SameScene.mismatch(scene(0, 1.7, false, 2), scene(0, 1.0, false, 12)));
-        assertNull(SameScene.mismatch(scene(6, 0.8, false, 2), scene(0, 1.0, false, 5)));
+        assertNull(SameScene.mismatch(scene(0, 1.7, false, 2), new SameScene.Stamp(scene(0, 1.0, false, 12))));
+        assertNull(SameScene.mismatch(scene(6, 0.8, false, 2), new SameScene.Stamp(scene(0, 1.0, false, 5))));
     }
 
     @Test
     public void anotherViewIsNoticed() throws Exception {
-        assertTrue(SameScene.mismatch(scene(200, 1.0, false, 2), scene(0, 1.0, false, 2)) != null);
+        assertTrue(SameScene.mismatch(scene(200, 1.0, false, 2), new SameScene.Stamp(scene(0, 1.0, false, 2))) != null);
     }
 
     @Test
     public void swappedColoursAreNoticed() throws Exception {
-        assertTrue(SameScene.mismatch(scene(0, 1.0, true, 2), scene(0, 1.0, false, 2)) != null);
+        assertTrue(SameScene.mismatch(scene(0, 1.0, true, 2), new SameScene.Stamp(scene(0, 1.0, false, 2))) != null);
     }
 
     @Test
@@ -63,7 +63,7 @@ public class SameSceneTest {
             pale.cb[i] *= 0.4f;
             pale.cr[i] *= 0.4f;
         }
-        assertTrue(SameScene.mismatch(pale, scene(0, 1.0, false, 2)) != null);
+        assertTrue(SameScene.mismatch(pale, new SameScene.Stamp(scene(0, 1.0, false, 2))) != null);
     }
 
     @Test
@@ -73,6 +73,6 @@ public class SameSceneTest {
         java.util.Arrays.fill(a, 0xFF909090);
         java.util.Arrays.fill(b, 0xFF707070);
         assertNull(SameScene.mismatch(Merged.fromArgb(a, W, H, ROWS),
-                Merged.fromArgb(b, W, H, ROWS)));
+                new SameScene.Stamp(Merged.fromArgb(b, W, H, ROWS))));
     }
 }

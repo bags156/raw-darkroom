@@ -264,19 +264,18 @@ public final class CaptureSaver {
     /** Merges and develops the RAW frames, and makes sure the result is the picture it should be. */
     private static Developed develop(Context app, Burst burst, boolean look, float strength,
             long started) throws RawSetup.Unusable, InterruptedException {
-        RawSetup setup = RawSetup.of(app, burst);
+        SameScene.Stamp phone = new SameScene.Stamp(burst.jpeg != null ? decoded(burst.jpeg)
+                : new BurstMerger(burst.load(burst.reference(), null), ROWS).finish());
+        RawSetup setup = RawSetup.of(app, burst, phone);
         int reference = RawMerger.sharpest(setup.info, setup.frames);
         RawMerger.Outcome o = RawMerger.merge(setup.info, setup.frames, reference, setup.view, ROWS);
         long mergedAt = SystemClock.elapsedRealtime();
-        Merged phone = burst.jpeg != null ? decoded(burst.jpeg)
-                : new BurstMerger(burst.load(burst.reference(), null), ROWS).finish();
         String mismatch = SameScene.mismatch(o.merged, phone);
         if (mismatch != null) {
             throw new RawSetup.Unusable(mismatch + "; " + setup.notes);
         }
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
-        style.expected = phone.middle();
-        phone = null;
+        style.expected = phone.middle;
         float dirt = NightCleaner.need(o.merged);
         long cleaned = 0;
         if (dirt > 0f) {

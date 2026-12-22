@@ -6,7 +6,23 @@ import java.util.Locale;
 /** Checks that two pictures of the same moment show the same thing. */
 public final class SameScene {
 
+    static final int COLS = 32;
+    static final int ROWS = 24;
+
     private SameScene() {
+    }
+
+    /** What a picture looks like at the size of a stamp, to compare others with. */
+    public static final class Stamp {
+        /** Brightness 0..255 and the two colour values of each cell. */
+        final float[][] v;
+        /** Middle brightness, 0..255. */
+        public final float middle;
+
+        public Stamp(Merged m) {
+            v = stamp(m, COLS, ROWS);
+            middle = m.middle();
+        }
     }
 
     /**
@@ -16,11 +32,11 @@ public final class SameScene {
      *
      * @return null if they match, or what does not
      */
-    public static String mismatch(Merged ours, Merged phone) {
-        final int cols = 32;
-        final int rows = 24;
+    public static String mismatch(Merged ours, Stamp phone) {
+        final int cols = COLS;
+        final int rows = ROWS;
         float[][] a = stamp(ours, cols, rows);
-        float[][] b = stamp(phone, cols, rows);
+        float[][] b = phone.v;
         double like = correlation(rank(a[0]), rank(b[0]));
         double colour = 0;
         double vivid = 0;
