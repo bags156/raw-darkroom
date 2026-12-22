@@ -22,7 +22,7 @@ import java.util.Arrays;
  */
 public final class RawMerger {
 
-    private static final int BAND = 128;
+    private static final int BAND = 64;
     private static final int NODE = 8;
     /** Kernel widths, from flat areas to fine detail, in sensor pixels. */
     private static final int WIDTHS = 8;
