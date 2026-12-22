@@ -23,6 +23,8 @@ public final class Style {
     public float toneMatch = 0.45f;
     /** How dark the scene was: 0 in daylight to 1 at night. */
     public float night;
+    /** Middle brightness, 0..255, of the phone's own picture of this scene; 0 if unknown. */
+    public float expected;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
     public float[][] faces = {};
 

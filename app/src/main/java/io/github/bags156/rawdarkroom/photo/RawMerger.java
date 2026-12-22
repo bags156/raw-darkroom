@@ -410,6 +410,7 @@ public final class RawMerger {
         agreed = sums[0];
         agreedOf = sums[1];
         m.headroom = Math.min(Curves.MAX_LINEAR, gain / shortest);
+        m.sensorWhite = gain;
         for (RawFrame f : frames) {
             if (f != ref && f.exposure < 0.6f) {
                 m.darkFrames++;

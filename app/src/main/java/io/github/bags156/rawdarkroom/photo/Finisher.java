@@ -672,7 +672,17 @@ public final class Finisher {
         // look right with their middle tone just below mid-grey; night should stay night.
         double centre = 0.35 * mean + 0.65 * p50;
         double night = style.night;
-        double ev = style.toneMatch * (stopsOf(MID_DAY + (MID_NIGHT - MID_DAY) * night) - centre);
+        double middle = MID_DAY + (MID_NIGHT - MID_DAY) * night;
+        if (style.expected > 0f) {
+            // Snow should be bright and a stage dark; the phone's exposure meter knows which.
+            middle += 0.6 * (Math.max(40, Math.min(200, style.expected)) - middle);
+        }
+        double ev = style.toneMatch * (stopsOf(middle) - centre);
+        if (m.sensorWhite > 0f) {
+            // What filled the sensor was meant to be bright.
+            double least = 0.6 * (1.0 - 0.75 * night);
+            ev = Math.max(ev, Math.log(least / m.sensorWhite) / Math.log(2));
+        }
         ev = Math.max(-1.2, Math.min(style.toneMatch > 0.6f ? 3.5 : 0.8, ev));
         if (faceShare > 0.002f) {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);

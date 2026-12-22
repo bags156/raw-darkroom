@@ -19,6 +19,8 @@ public final class Merged {
     public final short[] cr;
     /** Highest scene brightness present, in linear light, where 1 is the normal white. */
     public float headroom = 1f;
+    /** For RAW: linear level at which a normal frame was blown out, 0 if unknown. */
+    float sensorWhite;
     /** Normally exposed frames that went into it, and darker ones that supplied highlights. */
     public int frames = 1;
     public int darkFrames;
@@ -36,6 +38,21 @@ public final class Merged {
         this.y = y;
         this.cb = cb;
         this.cr = cr;
+    }
+
+    /** Middle brightness of the picture as it is, 0..255. */
+    public float middle() {
+        int[] seen = new int[256];
+        int n = 0;
+        for (int i = 0; i < y.length; i += 97) {
+            seen[Math.min(255, y[i] / SCALE)]++;
+            n++;
+        }
+        int v = 0;
+        for (int sum = seen[0]; sum < n / 2; sum += seen[v]) {
+            v++;
+        }
+        return v;
     }
 
     /** From one ordinary picture: packed ARGB rows of {@code width}, even-sided. */

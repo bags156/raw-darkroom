@@ -273,8 +273,9 @@ public final class CaptureSaver {
         if (mismatch != null) {
             throw new RawSetup.Unusable(mismatch + "; " + setup.notes);
         }
-        phone = null;
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
+        style.expected = phone.middle();
+        phone = null;
         style.night = burst.night();
         style.faces = burst.faces;
         Finisher.Result[] result = new Finisher.Result[1];
