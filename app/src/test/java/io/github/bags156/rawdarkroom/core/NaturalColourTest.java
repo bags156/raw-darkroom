@@ -156,28 +156,4 @@ public class NaturalColourTest {
         }
         assertTrue(differs);
     }
-
-    /** Hue in Oklab degrees of an sRGB colour given as 0..255. */
-    private static double hue(float[] rgb) {
-        double[] lab = new double[3];
-        NaturalColour.linearSrgbToOklab(NaturalColour.decode(rgb[0] / 255.0),
-                NaturalColour.decode(rgb[1] / 255.0), NaturalColour.decode(rgb[2] / 255.0), lab);
-        return Math.toDegrees(Math.atan2(lab[2], lab[1]));
-    }
-
-    @Test
-    public void theCameraLookDoesNotYellowSkinOrLips() {
-        Lut3D look = NaturalColour.buildForCamera(1f);
-        float[][] colours = {
-            {222, 184, 166}, {196, 150, 128}, {141, 98, 76}, {92, 62, 50}, // skin, light to dark
-            {190, 128, 122}, {205, 150, 146}, // lips and cheeks
-        };
-        for (float[] c : colours) {
-            double before = hue(c);
-            float[] out = c.clone();
-            look.sample(out);
-            double shift = hue(out) - before;
-            assertTrue("hue moved " + shift + " from " + before, Math.abs(shift) < 4.0);
-        }
-    }
 }

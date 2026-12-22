@@ -31,8 +31,8 @@ public final class NaturalColour {
     private static final double[][] BANDS = {
         /* reds: less crimson       */ {  27,     26,   0.92,   +2.0,   0.000},
         /* skin and orange          */ {  56,     24,   0.97,    0.0,  +0.012},
-        /* yellows: golden          */ { 100,     22,   0.94,   -2.0,   0.000},
-        /* greens: olive, quieter   */ { 138,     34,   0.82,   -7.0,  -0.012},
+        /* yellows                 */ { 100,     22,   0.95,    0.0,   0.000},
+        /* greens: quieter          */ { 138,     34,   0.88,   -1.0,  -0.012},
         /* cyans: towards blue      */ { 205,     28,   0.86,   +5.0,   0.000},
         /* blues: deeper skies      */ { 260,     26,   1.00,   +1.0,  -0.020},
         /* purples                  */ { 310,     26,   0.88,    0.0,   0.000},
@@ -43,9 +43,6 @@ public final class NaturalColour {
     private static final double SKIN_HUE = 56;
     private static final double SKIN_HALF_WIDTH = 24;
     private static final double SKIN_PULL = 0.25;
-    /** Pinks, lips and skin together: colours the camera look must not turn yellow. */
-    private static final double ROSY_HUE = 42;
-    private static final double ROSY_HALF_WIDTH = 50;
 
     /** Overall saturation, slightly restrained. */
     private static final double GLOBAL_CHROMA = 0.93;
@@ -61,38 +58,18 @@ public final class NaturalColour {
     private static final double WARM_A = 0.0012;
     private static final double WARM_B = 0.0060;
 
-    /** How much of the calming to apply: all of it to the stock camera's vivid photos. */
-    private static final double STOCK_RESTRAINT = 1.0;
-    private static final double CAMERA_RESTRAINT = 0.35;
-
     private NaturalColour() {
     }
 
     /** Bakes the profile at the given strength (0 = no change, 1 = full) into a table. */
     public static Lut3D build(Gamut gamut, float strength) {
-        return build(gamut, strength, STOCK_RESTRAINT);
-    }
-
-    /**
-     * Bakes the profile for the app's own camera, whose photos start out neutral. The hues, skin
-     * and highlights are the same; colours are calmed much less, because nothing has pushed them.
-     */
-    public static Lut3D buildForCamera(float strength) {
-        return build(Gamut.SRGB, strength, CAMERA_RESTRAINT);
-    }
-
-    private static Lut3D build(Gamut gamut, float strength, final double restraint) {
         final double s = Params.clamp(strength, 0f, 1f);
         final Gamut g = gamut == null ? Gamut.SRGB : gamut;
-        return Lut3D.build(LUT_SIZE, rgb -> transform(rgb, g, s, restraint));
+        return Lut3D.build(LUT_SIZE, rgb -> transform(rgb, g, s));
     }
 
     /** Transforms one encoded colour (0..1 per channel) in place. */
     static void transform(double[] rgb, Gamut gamut, double strength) {
-        transform(rgb, gamut, strength, STOCK_RESTRAINT);
-    }
-
-    private static void transform(double[] rgb, Gamut gamut, double strength, double restraint) {
         if (strength <= 0.0) {
             return;
         }
@@ -114,7 +91,7 @@ public final class NaturalColour {
         double b0 = lab[2];
 
         double[] out = new double[3];
-        adjust(L0, a0, b0, restraint, out);
+        adjust(L0, a0, b0, out);
 
         double L = L0 + strength * (out[0] - L0);
         double a = a0 + strength * (out[1] - a0);
@@ -142,7 +119,7 @@ public final class NaturalColour {
     }
 
     /** The look itself, at full strength: Oklab in, Oklab out. */
-    private static void adjust(double L, double a, double b, double restraint, double[] out) {
+    static void adjust(double L, double a, double b, double[] out) {
         double C = Math.hypot(a, b);
         double h = Math.toDegrees(Math.atan2(b, a));
         if (h < 0) {
@@ -170,9 +147,8 @@ public final class NaturalColour {
             hueShift /= weightSum;
             lightShift /= weightSum;
         }
-        chromaScale = 1.0 + restraint * chromaScale * colourful;
-        // Hue moves are part of the look either way, a little gentler on neutral photos.
-        hueShift *= colourful * (0.5 + 0.5 * restraint);
+        chromaScale = 1.0 + chromaScale * colourful;
+        hueShift *= colourful;
         lightShift *= colourful;
 
         // Skin: gather skin hues a little towards one pleasant hue, only for skin-like chroma and
@@ -180,15 +156,13 @@ public final class NaturalColour {
         double skin = bandWeight(h, SKIN_HUE, SKIN_HALF_WIDTH)
                 * smoothstep(0.02, 0.04, C) * (1.0 - smoothstep(0.12, 0.17, C))
                 * smoothstep(0.30, 0.45, L) * (1.0 - smoothstep(0.88, 0.96, L));
-        // The camera's own photos need little of it, and too much turns lips and cheeks ochre.
-        hueShift += restraint * SKIN_PULL * skin * hueDelta(SKIN_HUE, h);
+        hueShift += SKIN_PULL * skin * hueDelta(SKIN_HUE, h);
 
         double h2 = Math.toRadians(h + hueShift);
-        double C2 = C * chromaScale * (1.0 - restraint * (1.0 - GLOBAL_CHROMA) * colourful);
+        double C2 = C * chromaScale * (1.0 - (1.0 - GLOBAL_CHROMA) * colourful);
         if (C2 > CHROMA_KNEE) {
             double over = C2 - CHROMA_KNEE;
-            double calmed = CHROMA_KNEE + over / (1.0 + over / CHROMA_RANGE);
-            C2 += restraint * (calmed - C2);
+            C2 = CHROMA_KNEE + over / (1.0 + over / CHROMA_RANGE);
         }
 
         // Lightness: a gentle film S-curve, endpoints fixed.
@@ -204,11 +178,8 @@ public final class NaturalColour {
         double a2 = C2 * Math.cos(h2);
         double b2 = C2 * Math.sin(h2);
 
-        // A touch of warmth in the mid-tones. Skin is warm already: on the camera's own photos,
-        // more would only yellow it.
+        // A touch of warmth in the mid-tones.
         double mid = smoothstep(0.05, 0.25, L2) * (1.0 - smoothstep(0.85, 1.0, L2));
-        double rosy = bandWeight(h, ROSY_HUE, ROSY_HALF_WIDTH) * smoothstep(0.012, 0.030, C);
-        mid *= 1.0 - (1.0 - restraint) * Math.min(1.0, 1.5 * rosy);
         a2 += WARM_A * mid;
         b2 += WARM_B * mid;
 

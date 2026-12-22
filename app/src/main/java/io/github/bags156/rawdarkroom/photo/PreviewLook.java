@@ -14,6 +14,7 @@ public final class PreviewLook {
 
     public static Lut3D build(final Style style) {
         final float[] rgb = new float[3];
+        final Lut3D look = style.look == null ? null : style.look.forScene(new Scene());
         return Lut3D.build(33, c -> {
             float r = Curves.linear((float) c[0] * 255f);
             float g = Curves.linear((float) c[1] * 255f);
@@ -24,8 +25,8 @@ public final class PreviewLook {
             for (int i = 0; i < 3; i++) {
                 rgb[i] = Curves.encoded(rgb[i]);
             }
-            if (style.look != null) {
-                style.look.sample(rgb);
+            if (look != null) {
+                look.sample(rgb);
             }
             for (int i = 0; i < 3; i++) {
                 c[i] = rgb[i] / 255.0;

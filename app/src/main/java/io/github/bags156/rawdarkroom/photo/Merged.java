@@ -66,4 +66,53 @@ public final class Merged {
         });
         return m;
     }
+
+    /** A picture in linear light, handed over a few rows at a time. */
+    public interface Linear {
+        /** Fills red, green and blue, 1 = the normal white, for rows {@code y..y+count}. */
+        void read(int y, int count, float[] rgb);
+    }
+
+    /** From linear light, which may run past 1 in the highlights. Even-sided. */
+    public static Merged fromLinear(final int width, final int height, final Linear in, Rows rows)
+            throws InterruptedException {
+        final int cw = width / 2;
+        final Merged m = new Merged(width, height, new char[width * height],
+                new short[cw * (height / 2)], new short[cw * (height / 2)]);
+        rows.each(height / 2, 32, (from, to) -> {
+            float[] rgb = new float[width * 6];
+            for (int r = from; r < to; r++) {
+                in.read(2 * r, 2, rgb);
+                m.putPair(r, rgb);
+            }
+        });
+        m.headroom = Curves.MAX_LINEAR;
+        return m;
+    }
+
+    /** Stores two rows of linear colour as brightness and shared colour. */
+    void putPair(int r, float[] rgb) {
+        int cw = width / 2;
+        for (int x = 0; x < cw; x++) {
+            float sb = 0f;
+            float sr = 0f;
+            for (int k = 0; k < 4; k++) {
+                int px = 2 * x + (k & 1);
+                int i = ((k >> 1) * width + px) * 3;
+                float red = Curves.encoded(rgb[i]);
+                float green = Curves.encoded(rgb[i + 1]);
+                float blue = Curves.encoded(rgb[i + 2]);
+                y[(2 * r + (k >> 1)) * width + px] =
+                        (char) (SCALE * (0.299f * red + 0.587f * green + 0.114f * blue) + 0.5f);
+                sb += -0.168736f * red - 0.331264f * green + 0.5f * blue;
+                sr += 0.5f * red - 0.418688f * green - 0.081312f * blue;
+            }
+            cb[r * cw + x] = clip(sb * (SCALE / 4f));
+            cr[r * cw + x] = clip(sr * (SCALE / 4f));
+        }
+    }
+
+    private static short clip(float v) {
+        return (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+    }
 }

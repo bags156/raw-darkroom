@@ -5,8 +5,26 @@ import io.github.bags156.rawdarkroom.core.Lut3D;
 /** How a merged photo is finished. The defaults are the camera's own rendering. */
 public final class Style {
 
+    /** A colour look that is set for each scene. */
+    public interface Look {
+        Lut3D forScene(Scene scene);
+
+        /** The display value, 0..255, that this look will turn into {@code out}. */
+        double before(double out);
+    }
+
     /** Colour look applied last, or null for none. */
-    public Lut3D look;
+    public Look look;
+
+    /**
+     * How far to move the picture's tones towards the brightness people expect of such a scene:
+     * 0 = leave them, 1 = all the way. RAW pictures have no brightness of their own yet.
+     */
+    public float toneMatch = 0.45f;
+    /** How dark the scene was: 0 in daylight to 1 at night. */
+    public float night;
+    /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
+    public float[][] faces = {};
 
     /** Boost of fine, medium and coarse detail (1 = leave as captured). */
     public float detailFine = 1.95f;
@@ -16,6 +34,8 @@ public final class Style {
     public float clarity = 1.18f;
     /** Overall S-curve strength. */
     public float contrast = 0.20f;
+    /** Most haze to take out of the darkest tones, in linear light. */
+    public float maxBlack = 0.022f;
     /** Largest lift of dark areas, in stops. */
     public float shadowLift = 1.15f;
     /** Colourfulness: overall, and extra for muted colours. */
@@ -26,4 +46,39 @@ public final class Style {
     public float denoiseColour = 1.0f;
     /** Most extra brightness for highlights on an HDR screen, in stops; 0 for none. */
     public float hdrStops = 1.5f;
+
+    /** The camera's rendering, with the Natural look at a strength or without it. */
+    public static Style camera(NaturalLook.Source source, boolean natural, float strength) {
+        Style s = new Style();
+        boolean raw = source == NaturalLook.Source.RAW;
+        if (raw) {
+            // Nothing has been done to this picture yet.
+            s.toneMatch = 0.85f;
+            s.shadowLift = 2.2f;
+            s.detailFine = 2.0f;
+            s.detailMedium = 1.75f;
+            s.detailCoarse = 1.5f;
+            s.clarity = 1.32f;
+        } else if (natural) {
+            // The phone has already added contrast and sharpness of its own.
+            s.toneMatch = 0.55f;
+            s.detailFine = 1.65f;
+            s.detailMedium = 1.32f;
+            s.detailCoarse = 1.14f;
+            s.clarity = 1.10f;
+            s.maxBlack = 0.008f;
+        }
+        if (natural && strength > 0f) {
+            // The look brings most of the contrast and colour; fade the plain ones out for it.
+            float k = Math.min(1f, strength);
+            s.look = new NaturalLook(source, strength);
+            s.contrast = (raw ? 0.45f : 0.20f) * (1f - k) + 0f;
+            s.saturation = (raw ? 1.18f : 1.10f) * (1f - k) + k * 1.0f;
+            s.vibrance = 0.22f * (1f - k) + 0.12f * k;
+        } else if (raw) {
+            s.contrast = 0.45f;
+            s.saturation = 1.18f;
+        }
+        return s;
+    }
 }
