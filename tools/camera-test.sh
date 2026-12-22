@@ -14,13 +14,14 @@ count() { adb shell "ls /sdcard/DCIM/Camera 2>/dev/null | grep -c '^IMG_.*jpg$'"
 adb wait-for-device
 adb install -r -g "$APK" || exit 1
 adb shell settings put global window_animation_scale 0
+# On a slow machine the emulator's own apps can freeze; their dialogs would cover the camera.
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure show_first_crash_dialog 0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb logcat -c
 adb shell am start -W -n "$PKG/.camera.CameraActivity"
 sleep 12
-echo "--- what the cameras offer"
-adb shell dumpsys media.camera | grep -E "\[BACKWARD_COMPATIBLE|\[(LEGACY|LIMITED|FULL|LEVEL_3|3) ?\]" | cut -c1-150
 adb exec-out screencap -p > "$OUT/viewfinder.png"
 
 # shoot NAME: press the shutter, wait for a new photo, fetch it.
