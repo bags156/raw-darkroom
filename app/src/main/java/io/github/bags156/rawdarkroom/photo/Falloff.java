@@ -24,56 +24,24 @@ public final class Falloff {
     /**
      * Fills in {@code info.shading}.
      *
-     * @param shown share of the sensor's width that the phone's picture shows, 0..1
      * @return the gain found for the corners, 1 for none
      */
-    public static double fit(RawInfo info, RawFrame frame, SameScene.Stamp phone, double shown) {
-        int cols = SameScene.COLS;
-        int rows = SameScene.ROWS;
-        double[] tone = new double[cols * rows];
-        double[] seen = new double[cols * rows];
-        double[] far = new double[cols * rows];
+    public static double fit(RawInfo info, RawStamp raw, SameScene.Stamp phone) {
+        int cells = raw.far.length;
+        double[] tone = new double[cells];
+        double[] seen = new double[cells];
+        double[] far = new double[cells];
         int n = 0;
-        int count = 4;
-        char[] px = new char[info.width * count];
-        for (int r = 0; r < rows; r++) {
-            double[] sum = new double[cols];
-            int[] of = new int[cols];
-            boolean[] lost = new boolean[cols];
-            double v = 0.5 + ((r + 0.5) / rows - 0.5) * shown;
-            int tall = (int) (info.height * shown / rows);
-            for (int part = 0; part < 6; part++) {
-                int y = (int) (info.height * v + tall * ((part + 0.5) / 6 - 0.5)) & ~1;
-                y = Math.max(0, Math.min((info.height & ~1) - count, y));
-                frame.data.read(y, count, px);
-                for (int c = 0; c < cols; c++) {
-                    int from = (int) (info.width * (0.5 + ((double) c / cols - 0.5) * shown)) & ~1;
-                    int to = (int) (info.width * (0.5 + ((c + 1.0) / cols - 0.5) * shown));
-                    for (int x = Math.max(0, from); x + 1 < Math.min(info.width, to); x += 6) {
-                        for (int k = 0; k < 4; k++) {
-                            float s = (px[(k >> 1) * info.width + x + (k & 1)] - info.black[k])
-                                    / (info.white - info.black[k]);
-                            lost[c] |= s > 0.9f;
-                            sum[c] += s * info.gains[info.cfa[k]];
-                            of[c]++;
-                        }
-                    }
-                }
+        for (int i = 0; i < cells; i++) {
+            double p = phone.v[0][i];
+            double q = 0.25 * (raw.colour[0][i] * info.gains[0] + 2 * raw.colour[1][i] * info.gains[1]
+                    + raw.colour[2][i] * info.gains[2]);
+            if (raw.lost[i] || p < 14 || p > 235 || q < 1e-4) {
+                continue;
             }
-            for (int c = 0; c < cols; c++) {
-                double p = phone.v[0][r * cols + c];
-                double q = of[c] == 0 ? 0 : sum[c] / of[c];
-                if (lost[c] || p < 14 || p > 235 || q < 1e-4) {
-                    continue;
-                }
-                double u = ((c + 0.5) / cols - 0.5) * shown;
-                double w = ((r + 0.5) / rows - 0.5) * shown;
-                double ratio = info.height / (double) info.width;
-                tone[n] = Math.log(p);
-                seen[n] = Math.log(q);
-                // 1 in the corners of the sensor.
-                far[n++] = (u * u + w * w * ratio * ratio) * 4 / (1 + ratio * ratio);
-            }
+            tone[n] = Math.log(p);
+            seen[n] = Math.log(q);
+            far[n++] = raw.far[i];
         }
         double[] corner = n < 150 ? null : solve(tone, seen, far, n);
         double a = corner == null ? 0.5 : corner[0];

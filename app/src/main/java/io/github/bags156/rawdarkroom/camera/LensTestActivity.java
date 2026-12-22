@@ -148,6 +148,7 @@ public class LensTestActivity extends Activity {
 
         String bestJpeg = null;
         String maxRes = null;
+        String teleMax = null;
         boolean raw = false;
         List<String> extensions = new ArrayList<>();
         boolean ultraHdr = false;
@@ -214,6 +215,9 @@ public class LensTestActivity extends Activity {
                     if (cam == cat.mainBack && big != null) {
                         maxRes = fmt(big);
                     }
+                    if (!cam.front && !cam.logical && cat.factorOf(cam) >= 2.5f && big != null) {
+                        teleMax = fmt(big);
+                    }
                 }
                 if (cam.listed) {
                     try {
@@ -252,14 +256,16 @@ public class LensTestActivity extends Activity {
         for (LensCatalog.Stop s : cat.backStops) {
             if (s.factor < 0.95f) {
                 wide = s;
-            } else if (s.factor >= 2.5f) {
+            } else if (s.factor >= 2.5f && tele == null) {
                 tele = s;
             }
         }
         v.append("Ultrawide: ").append(wide != null
                 ? String.format(Locale.US, "yes, %.1f×", wide.factor) : "not available to apps").append('\n');
         if (tele != null) {
-            v.append(String.format(Locale.US, "Telephoto: yes, %.1f×", tele.factor)).append('\n');
+            v.append(String.format(Locale.US, "Telephoto: yes, %.1f×", tele.factor));
+            v.append(teleMax == null ? ", full resolution not offered to apps"
+                    : ", full resolution " + teleMax + " possible").append('\n');
         } else {
             LensCatalog.Cam hiddenTele = null;
             for (LensCatalog.Cam c : cat.cams) {

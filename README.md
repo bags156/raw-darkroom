@@ -17,7 +17,7 @@ phones.
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.6. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+**Status: v0.7. The photo engine is unit-tested and was tuned on real handheld phone bursts and
 RAW files from other cameras. Taking, processing and saving photos, RAW bursts included, is tested
 on an Android emulator with virtual cameras. It has not been measured or tuned on a OnePlus 15
 yet.** See "Known limits".
@@ -34,7 +34,9 @@ Opening the app opens the camera. Allow camera access the first time.
   on; a thin arc circles it while photos are still being saved. Photos go to `DCIM/Camera` as
   `IMG_<date>_<time>.jpg`, so they sit in your gallery's Camera album, with the camera's EXIF
   (exposure, lens, time).
-- **Zoom buttons** (0.6, 1, 2, 3.5…) appear for the lenses ColorOS lets apps use; pinch for
+- **Zoom buttons** (0.6, 1, 2, 3.5, 7) appear for the lenses ColorOS lets apps use. From 3.5× on the
+  app opens the telephoto itself instead of trusting the phone to switch to it; 7× is the middle of
+  the telephoto's picture; pinch for
   anything in between. The lens test shows which lenses that is.
 - **Tap** to focus and meter on a point (held for 8 seconds). **Touch and hold** to see the
   photo without Natural Colour.
@@ -71,7 +73,8 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
 3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
    lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
    give, are recognised and replaced; how much the corners darken is worked out from the phone's own
-   picture if it is not reported. Brightness follows the phone's exposure meter.
+   picture if it is not reported. Brightness follows the phone's exposure meter, and what is grey in
+   the phone's picture is grey in ours.
 4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant. If
    the view or the colours do not match, the ordinary frames below are used instead, and after two
    misses in a row that lens stays with them until the next update.
@@ -225,9 +228,13 @@ To publish a new release, change `version.txt` (for example to `0.2.0`) and push
 
 The camera:
 
-- **RAW bursts are untested on a OnePlus 15.** Whether ColorOS lets apps have RAW from each lens,
-  whether next to full-size frames, and how long developing takes there is not known yet. The lens
-  test says what happened.
+- **RAW bursts are only partly tested on a OnePlus 15.** They work on the main lens. The other lenses,
+  and how long developing takes there, are not known yet. The lens test says what happened, and each
+  photo carries the same report in its "user comment" field.
+- **7× is not the stock camera's 7×.** That one reads the middle of the telephoto's sensor at full
+  50 MP resolution; this app gets the ordinary 12.5 MP picture and crops it, so 7× starts from about
+  3 MP and wins some detail back from the burst. The lens test shows whether the full resolution is
+  offered to apps.
 - **Tuned on other cameras' bursts so far.** Strength of detail, noise cleaning and tone may need
   adjusting for the OnePlus 15. The numbers are in `photo/Style.java`; the "Last photo" part of
   the lens test report says what the engine measured.

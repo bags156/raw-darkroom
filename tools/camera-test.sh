@@ -24,9 +24,32 @@ adb shell am start -W -n "$PKG/.camera.CameraActivity"
 sleep 12
 adb exec-out screencap -p > "$OUT/viewfinder.png"
 
+# The emulator's own home screen sometimes hangs, and the system's message about it would take the
+# key presses. Only that message is closed; one about our app is a failure.
+clear_messages() {
+  local xy
+  for _ in 1 2 3; do
+    adb shell dumpsys window | grep -q "Application Not Responding" || return 0
+    if adb shell dumpsys window | grep "Application Not Responding" | grep -q "$PKG"; then
+      fail "our app is not responding"
+      return 0
+    fi
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    xy=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep 'text="Close app"' \
+      | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | head -1)
+    if [ -n "$xy" ]; then
+      set -- $xy
+      adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+      echo "closed a message about the emulator's home screen"
+    fi
+    sleep 3
+  done
+}
+
 # shoot NAME: press the shutter, wait for a new photo, fetch it.
 shoot() {
   local before after file
+  clear_messages
   before=$(count); before=${before:-0}
   adb shell input keyevent KEYCODE_CAMERA
   for _ in $(seq 1 90); do
@@ -63,6 +86,7 @@ adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
 sleep 6
 
 # Leave the app right after pressing the shutter: the photo must still be saved.
+clear_messages
 before=$(count)
 adb shell "input keyevent KEYCODE_CAMERA; input keyevent KEYCODE_HOME"
 for _ in $(seq 1 60); do

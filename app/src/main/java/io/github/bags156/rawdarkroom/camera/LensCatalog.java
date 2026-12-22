@@ -6,6 +6,8 @@ import android.hardware.camera2.CameraManager;
 import android.util.Range;
 import android.util.SizeF;
 
+import io.github.bags156.rawdarkroom.core.ZoomPlan;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -104,6 +106,9 @@ public final class LensCatalog {
     public Cam mainBack;
     public Cam mainFront;
     public final List<Stop> backStops = new ArrayList<>();
+    /** Which back camera serves which zoom. */
+    public ZoomPlan plan = new ZoomPlan();
+    private final Set<String> refused = new LinkedHashSet<>();
 
     private LensCatalog() {
     }
@@ -133,7 +138,12 @@ public final class LensCatalog {
                 cat.add(manager, id, false);
             }
         }
-        if (probeHidden) {
+        boolean reach = false;
+        for (Cam c : cat.cams) {
+            reach |= !c.front && !c.logical && c.equivalent > 55f;
+        }
+        // Without a telephoto among them, see whether one answers although it is not listed.
+        if (probeHidden || !reach) {
             for (int i = 0; i < 16; i++) {
                 String id = Integer.toString(i);
                 if (!listed.contains(id) && !physical.contains(id)) {
@@ -231,35 +241,54 @@ public final class LensCatalog {
                     widest = c;
                 }
             }
-            if (widest != null) {
-                backStops.add(new Stop(widest.id, 1f, round1(factorOf(widest))));
+            if (widest != null && !refused.contains(widest.id)) {
+                float f = ZoomPlan.known(factorOf(widest));
+                plan.add(widest.id, f);
+                backStops.add(new Stop(widest.id, 1f, f));
             }
         }
+        plan.add(main.id, 1f);
         backStops.add(new Stop(main.id, 1f, 1f));
         if (main.zoomMax >= 2f) {
             backStops.add(new Stop(main.id, 2f, 2f));
         }
-        // Telephoto: a lens about 2.5× or longer, reached by zooming the multi-camera if it
-        // contains it, or by switching to it if it is listed on its own.
+        // Telephoto: a lens about 2.5x or longer. Opened by itself wherever possible: asked to
+        // zoom, a multi-camera may stay with its main lens and only crop, as on the OnePlus 15.
         Cam tele = null;
         for (Cam c : cams) {
-            if (!c.front && c != main && factorOf(c) >= 2.5f
-                    && (c.listed || main.physicalIds.contains(c.id))
+            if (!c.front && c != main && !c.logical && factorOf(c) >= 2.5f
                     && (tele == null || factorOf(c) < factorOf(tele))) {
                 tele = c;
             }
         }
-        if (tele != null) {
-            float f = round1(factorOf(tele));
-            if (main.physicalIds.contains(tele.id) && main.zoomMax >= f) {
-                backStops.add(new Stop(main.id, f, f));
-            } else if (tele.listed) {
-                backStops.add(new Stop(tele.id, 1f, f));
+        if (tele == null) {
+            return;
+        }
+        float f = ZoomPlan.known(factorOf(tele));
+        if (!refused.contains(tele.id)) {
+            plan.add(tele.id, f);
+            backStops.add(new Stop(tele.id, 1f, f));
+            if (tele.zoomMax >= 2f) {
+                backStops.add(new Stop(tele.id, 2f, 2f * f));
+            }
+        } else {
+            for (float z : new float[] {f, 2f * f}) {
+                if (main.zoomMax >= z) {
+                    backStops.add(new Stop(main.id, z, z));
+                }
             }
         }
     }
 
-    private static float round1(float v) {
-        return Math.round(v * 10f) / 10f;
+    /** This camera would not open: do without it from now on. */
+    public void refuse(String id) {
+        refused.add(id);
+        backStops.clear();
+        plan = new ZoomPlan();
+        buildStops();
+    }
+
+    public boolean isRefused(String id) {
+        return refused.contains(id);
     }
 }

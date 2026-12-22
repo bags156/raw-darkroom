@@ -38,8 +38,10 @@ import io.github.bags156.rawdarkroom.core.Lut3D;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * The camera. A 3:4 viewfinder showing Natural Colour live, zoom stops for the lenses the phone
@@ -72,6 +74,8 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     private final List<TextView> zoomChips = new ArrayList<>();
 
     private LensCatalog catalog;
+    /** Cameras that have opened since the app started. */
+    private final Set<String> worked = new HashSet<>();
     private SurfaceTexture surfaceTexture;
     private CameraController.Info info;
     private OrientationEventListener orientationListener;
@@ -400,6 +404,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     @Override
     public void onOpened(CameraController.Info opened) {
         info = opened;
+        worked.add(opened.id);
         zoom = Math.max(opened.zoomMin, Math.min(opened.zoomMax, zoom));
         flashChip.setVisibility(opened.flash ? View.VISIBLE : View.INVISIBLE);
         if (opened.flash) {
@@ -411,6 +416,19 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     @Override
     public void onError(String text) {
         info = null;
+        if (!front && catalog.mainBack != null && cameraId != null
+                && !cameraId.equals(catalog.mainBack.id) && !worked.contains(cameraId)
+                && !catalog.isRefused(cameraId)) {
+            // The phone keeps this lens for its own camera. Crop the main one instead.
+            float factor = currentFactor();
+            RawPolicy.note(this, cameraId, "would not open: " + text);
+            catalog.refuse(cameraId);
+            useCamera(catalog.mainBack.id, factor);
+            buildZoomRow();
+            showMessage("This phone keeps that lens for its own camera. Zooming with the main lens.",
+                    4000);
+            return;
+        }
         showMessage(text + "\nTap to try again.", 0);
         message.setOnClickListener(v -> {
             hideMessage();
@@ -628,17 +646,23 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     }
 
     private void goToStop(LensCatalog.Stop stop) {
-        if (stop.cameraId.equals(cameraId)) {
-            zoom = stop.zoom;
-            controller.setZoom(zoom);
-        } else {
-            cameraId = stop.cameraId;
-            zoom = stop.zoom;
-            cameraFactor = stop.zoom > 0 ? stop.factor / stop.zoom : 1f;
-            openCamera();
-        }
+        useCamera(stop.cameraId, stop.factor);
         overlay.showZoom(stop.factor);
         highlightZoom();
+    }
+
+    /** Shows {@code factor} times the main lens with this camera, opening it if needed. */
+    private void useCamera(String id, float factor) {
+        float start = front ? 1f : catalog.plan.startOf(id);
+        zoom = factor / start;
+        if (id.equals(cameraId)) {
+            controller.setZoom(zoom);
+        } else {
+            cameraId = id;
+            cameraFactor = start;
+            info = null;
+            openCamera();
+        }
     }
 
     private float currentFactor() {
@@ -679,6 +703,17 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     public void onPinch(float factor) {
         if (info == null) {
             return;
+        }
+        if (!front) {
+            // Another lens may be better at this zoom.
+            float wanted = currentFactor() * factor;
+            String best = catalog.plan.cameraFor(wanted, cameraId);
+            if (!best.equals(cameraId)) {
+                useCamera(best, wanted);
+                overlay.showZoom(wanted);
+                highlightZoom();
+                return;
+            }
         }
         float z = Math.max(info.zoomMin, Math.min(info.zoomMax, zoom * factor));
         if (Math.abs(z - zoom) < 0.001f) {

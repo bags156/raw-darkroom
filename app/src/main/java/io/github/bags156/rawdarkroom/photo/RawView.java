@@ -63,6 +63,11 @@ public final class RawView {
         return new RawView(ow, oh, x, y, w / ow, h / oh, null, 1, 1, 0, 0);
     }
 
+    /** Photo pixels per sensor pixel, more than 1 when zoomed in. */
+    double scale() {
+        return 1 / stepX;
+    }
+
     /** The same view with lens distortion removed; focal lengths and centre in sensor pixels. */
     public RawView straightened(float[] k, double focalX, double focalY, double centreX,
             double centreY) {

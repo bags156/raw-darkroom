@@ -49,7 +49,8 @@ public class FalloffTest {
         }
         RawFrame f = new RawFrame((y, n, out) -> System.arraycopy(raw, y * W, out, 0, n * W), 1f,
                 1e-4f, 1e-6f);
-        return Falloff.fit(info, f, new SameScene.Stamp(Merged.fromArgb(shown, W, H, ROWS)), 1);
+        return Falloff.fit(info, new RawStamp(info, f, 1),
+                new SameScene.Stamp(Merged.fromArgb(shown, W, H, ROWS)));
     }
 
     @Test
