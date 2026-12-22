@@ -57,6 +57,16 @@ public class SameSceneTest {
     }
 
     @Test
+    public void paleColoursAreNoticed() throws Exception {
+        Merged pale = scene(0, 1.0, false, 0);
+        for (int i = 0; i < pale.cb.length; i++) {
+            pale.cb[i] *= 0.4f;
+            pale.cr[i] *= 0.4f;
+        }
+        assertTrue(SameScene.mismatch(pale, scene(0, 1.0, false, 2)) != null);
+    }
+
+    @Test
     public void aBlankWallPasses() throws Exception {
         int[] a = new int[W * H];
         int[] b = new int[W * H];

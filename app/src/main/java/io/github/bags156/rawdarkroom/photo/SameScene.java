@@ -23,6 +23,8 @@ public final class SameScene {
         float[][] b = stamp(phone, cols, rows);
         double like = correlation(rank(a[0]), rank(b[0]));
         double colour = 0;
+        double vivid = 0;
+        double wanted = 0;
         int n = 0;
         for (int i = 0; i < cols * rows; i++) {
             if (b[0][i] < 25 || b[0][i] > 240 || a[0][i] < 4) {
@@ -32,6 +34,9 @@ public final class SameScene {
             double x = a[1][i] / a[0][i] - b[1][i] / b[0][i];
             double y = a[2][i] / a[0][i] - b[2][i] / b[0][i];
             colour += Math.sqrt(x * x + y * y);
+            // How far our colour goes in the direction of the phone's.
+            vivid += (a[1][i] * b[1][i] + a[2][i] * b[2][i]) / (a[0][i] * b[0][i]);
+            wanted += (b[1][i] * b[1][i] + b[2][i] * b[2][i]) / (b[0][i] * b[0][i]);
             n++;
         }
         colour = n < 40 ? 0 : colour / n;
@@ -40,8 +45,15 @@ public final class SameScene {
         if (!plain && like < 0.80) {
             return String.format(Locale.US, "a different view (match %.2f)", like);
         }
-        return colour > 0.22 ? String.format(Locale.US, "different colours (off by %.2f)", colour)
-                : null;
+        if (colour > 0.22) {
+            return String.format(Locale.US, "different colours (off by %.2f)", colour);
+        }
+        // Only a picture with some colour in it can tell pale from right.
+        if (n >= 40 && wanted / n > 0.01 && vivid < 0.5 * wanted) {
+            return String.format(Locale.US, "pale colours (%.0f%% of the phone's)",
+                    100 * vivid / wanted);
+        }
+        return null;
     }
 
     private static float[][] stamp(Merged m, int cols, int rows) {

@@ -15,6 +15,7 @@ import android.util.Pair;
 import android.util.Rational;
 import android.util.SizeF;
 
+import io.github.bags156.rawdarkroom.photo.RawColour;
 import io.github.bags156.rawdarkroom.photo.RawFrame;
 import io.github.bags156.rawdarkroom.photo.RawInfo;
 import io.github.bags156.rawdarkroom.photo.RawView;
@@ -176,47 +177,23 @@ final class RawSetup {
             throw new Unusable("no white balance");
         }
 
-        // From white-balanced sensor colour to sRGB, by the maker's calibration under two lights.
-        double[] a = matrix(c.get(CameraCharacteristics.SENSOR_FORWARD_MATRIX1));
-        double[] b = matrix(c.get(CameraCharacteristics.SENSOR_FORWARD_MATRIX2));
-        double[] m = null;
-        if (a != null || b != null) {
-            a = a == null ? b : a;
-            b = b == null ? a : b;
-            Integer light = c.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1);
-            // One is measured in warm light (needs much blue), the other in daylight.
-            boolean firstIsWarm = light == null || light != 21 && light != 1 && light != 20;
-            double warmth = Math.max(0, Math.min(1,
-                    (Math.log(info.gains[2] / info.gains[0]) + 0.35) / 1.1));
-            double t = firstIsWarm ? warmth : 1 - warmth;
-            double[] mix = new double[9];
-            for (int i = 0; i < 9; i++) {
-                mix[i] = t * a[i] + (1 - t) * b[i];
-            }
-            m = level(times(XYZ_D50_TO_SRGB, mix));
-        }
-        String from = "calibration";
-        if (!isSane(m)) {
-            m = level(matrix(r.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)));
-            from = "camera";
-            // No real sensor sees colours like a screen: this one was just not filled in.
-            if (isSane(m) && m[0] + m[4] + m[8] < 3.1) {
-                m = null;
-            }
-        }
-        if (!isSane(m)) {
+        Integer first = c.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1);
+        Byte second = c.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2);
+        RawColour found = RawColour.find(
+                new double[][] {matrix(c.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)),
+                        matrix(c.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2))},
+                new double[][] {matrix(c.get(CameraCharacteristics.SENSOR_FORWARD_MATRIX1)),
+                        matrix(c.get(CameraCharacteristics.SENSOR_FORWARD_MATRIX2))},
+                new int[] {first == null ? 21 : first, second == null ? 17 : second},
+                matrix(r.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)), info.gains);
+        if (found == null) {
             throw new Unusable("no usable colour matrix");
         }
         for (int i = 0; i < 9; i++) {
-            info.matrix[i] = (float) m[i];
+            info.matrix[i] = (float) found.matrix[i];
         }
-        notes += " (" + from + ")";
+        notes += " (" + found.source + ")";
     }
-
-    private static final double[] XYZ_D50_TO_SRGB = {
-        3.1338561, -1.6168667, -0.4906146,
-        -0.9787684, 1.9161415, 0.0334540,
-        0.0719453, -0.2289914, 1.4052427};
 
     private static double[] matrix(ColorSpaceTransform t) {
         if (t == null) {
@@ -227,46 +204,6 @@ final class RawSetup {
             m[i] = t.getElement(i % 3, i / 3).doubleValue();
         }
         return m;
-    }
-
-    private static double[] times(double[] a, double[] b) {
-        double[] m = new double[9];
-        for (int i = 0; i < 9; i++) {
-            for (int k = 0; k < 3; k++) {
-                m[i] += a[i / 3 * 3 + k] * b[k * 3 + i % 3];
-            }
-        }
-        return m;
-    }
-
-    /** Scales each row to add up to 1, so that grey stays exactly grey. */
-    private static double[] level(double[] m) {
-        if (m == null) {
-            return null;
-        }
-        for (int r = 0; r < 3; r++) {
-            double s = m[3 * r] + m[3 * r + 1] + m[3 * r + 2];
-            if (!(s > 0.3)) {
-                return null;
-            }
-            for (int k = 0; k < 3; k++) {
-                m[3 * r + k] /= s;
-            }
-        }
-        return m;
-    }
-
-    /** Every colour must mostly come from itself. */
-    private static boolean isSane(double[] m) {
-        if (m == null) {
-            return false;
-        }
-        for (double v : m) {
-            if (Double.isNaN(v) || Math.abs(v) > 4) {
-                return false;
-            }
-        }
-        return m[0] > 0.8 && m[4] > 0.8 && m[8] > 0.8;
     }
 
     private void shading(CameraCharacteristics c, CaptureResult r) {
