@@ -107,12 +107,15 @@ final class RawSetup {
             throw new Unusable("RAW exposures do not match");
         }
         RawStamp stamp = setup.describe(context, burst, raw, first, phone);
+        // White balance first, roughly, so that brightness is weighed right, and once more when
+        // the corners no longer tint it.
         float[] light = LightColour.match(setup.info, stamp, phone);
-        setup.notes += String.format(Locale.US, ", light ×%.2f/%.2f", light[0], light[1]);
-        if (setup.findFalloff) {
-            setup.notes += String.format(Locale.US, ", corners ×%.2f found",
-                    Falloff.fit(setup.info, stamp, phone));
-        }
+        Falloff f = Falloff.fit(setup.info, stamp, phone, !setup.findFalloff);
+        float[] more = LightColour.match(setup.info, stamp, phone);
+        setup.notes += String.format(Locale.US, ", light ×%.2f/%.2f, corners ×%.2f %s, ×%.2f %s",
+                light[0] * more[0], light[1] * more[1], f.stated,
+                setup.findFalloff ? "(not stated)" : "stated", f.found,
+                f.measured ? "measured" : "assumed");
         return setup;
     }
 

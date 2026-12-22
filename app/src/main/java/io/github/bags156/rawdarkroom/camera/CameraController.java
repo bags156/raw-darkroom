@@ -1130,6 +1130,11 @@ public final class CameraController {
         } else if (contains(edge, CaptureRequest.EDGE_MODE_FAST)) {
             b.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST);
         }
+        int[] corners = chars.get(CameraCharacteristics.SHADING_AVAILABLE_MODES);
+        if (contains(corners, CaptureRequest.SHADING_MODE_HIGH_QUALITY)) {
+            // The RAW frames are checked against these, so their corners must be right.
+            b.set(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY);
+        }
         int[] tone = chars.get(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES);
         if (contains(tone, CaptureRequest.TONEMAP_MODE_FAST)) {
             // The same curve as the viewfinder, so the photo is as bright as it looked.

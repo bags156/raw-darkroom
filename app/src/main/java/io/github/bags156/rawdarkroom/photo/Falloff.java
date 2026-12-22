@@ -3,10 +3,12 @@ package io.github.bags156.rawdarkroom.photo;
 import java.util.Arrays;
 
 /**
- * Lenses darken towards the corners, and phones normally say by how much. When one does not, this
- * works it out by comparing a RAW frame with the phone's own picture of the same moment, where
- * the corners have been corrected: things that look equally bright there should be equally bright
- * in the RAW frame, wherever they are in the picture.
+ * Lenses darken towards the corners, and tint them a little. Phones normally say by how much, but
+ * not all of them do, and some are wrong: a OnePlus 15 left more than two stops uncorrected. So
+ * whatever the phone says, a RAW frame is compared with the phone's own picture of the same
+ * moment, where the corners have been corrected. Things that look equally bright there should be
+ * equally bright in the RAW frame, wherever they are in the picture, and what is grey there should
+ * be grey.
  */
 public final class Falloff {
 
@@ -14,19 +16,88 @@ public final class Falloff {
     /** Unknowns: the phone's tone curve at each knot, then two for the falloff. */
     private static final int N = KNOTS + 2;
     /** No phone lens loses more than this in the corners (natural log of the gain). */
-    private static final double MOST = Math.log(4);
+    private static final double MOST = Math.log(6);
+    /** Nor is any tinted more than this there. */
+    private static final double MOST_TINT = 0.35;
+    /** Less than this is left alone if the phone gave figures of its own. */
+    private static final double TRIFLE = 0.06;
     private static final int GRID_X = 17;
     private static final int GRID_Y = 13;
 
-    private Falloff() {
+    /** Gain in the corners as the phone had it and as it turned out, 1 for none. */
+    public final float stated;
+    public final float found;
+    /** Whether the picture showed it; otherwise it is the phone's word or a typical lens. */
+    public final boolean measured;
+
+    private Falloff(float stated, float found, boolean measured) {
+        this.stated = stated;
+        this.found = found;
+        this.measured = measured;
     }
 
     /**
-     * Fills in {@code info.shading}.
+     * Completes {@code info.shading}, and applies it to {@code raw}.
      *
-     * @return the gain found for the corners, 1 for none
+     * @param known false if the phone gave no figures at all
      */
-    public static double fit(RawInfo info, RawStamp raw, SameScene.Stamp phone) {
+    public static Falloff fit(RawInfo info, RawStamp raw, SameScene.Stamp phone, boolean known) {
+        float stated = corner(info);
+        raw.shade(info);
+        double[] light = light(info, raw, phone);
+        boolean measured = light != null;
+        if (light == null) {
+            light = known ? new double[2] : new double[] {0.5, 0};
+        } else if (known && Math.abs(light[0] + light[1]) < TRIFLE
+                && Math.abs(light[0] / 2 + light[1] / 4) < TRIFLE) {
+            light = new double[2];
+        }
+        double[] tint = tint(info, raw, phone);
+        if (info.shading == null) {
+            info.shadingCols = GRID_X;
+            info.shadingRows = GRID_Y;
+            info.shading = new float[GRID_X * GRID_Y * 4];
+            Arrays.fill(info.shading, 1f);
+        }
+        RawInfo rest = new RawInfo();
+        rest.cfa = info.cfa;
+        rest.shadingCols = info.shadingCols;
+        rest.shadingRows = info.shadingRows;
+        rest.shading = new float[info.shading.length];
+        double ratio = info.height / (double) info.width;
+        for (int y = 0; y < info.shadingRows; y++) {
+            for (int x = 0; x < info.shadingCols; x++) {
+                double u = x / (info.shadingCols - 1.0) - 0.5;
+                double w = y / (info.shadingRows - 1.0) - 0.5;
+                double d = (u * u + w * w * ratio * ratio) * 4 / (1 + ratio * ratio);
+                double all = Math.max(-MOST, Math.min(MOST, light[0] * d + light[1] * d * d));
+                for (int k = 0; k < 4; k++) {
+                    int c = info.cfa[k];
+                    int i = (y * info.shadingCols + x) * 4 + k;
+                    double was = info.shading[i];
+                    // Corners are never darkened below what the sensor saw.
+                    double is = Math.max(1, Math.min(16, was * Math.exp(all)))
+                            * Math.exp(c == 1 ? 0 : tint[c / 2] * d);
+                    rest.shading[i] = (float) (is / was);
+                    info.shading[i] = (float) is;
+                }
+            }
+        }
+        raw.shade(rest);
+        return new Falloff(stated, corner(info), measured);
+    }
+
+    private static float corner(RawInfo info) {
+        float g = 0f;
+        for (int k = 0; k < 4; k++) {
+            g += 0.0625f * (info.shade(k, 0, 0) + info.shade(k, 1, 0) + info.shade(k, 0, 1)
+                    + info.shade(k, 1, 1));
+        }
+        return g;
+    }
+
+    /** What brightness still lacks: a * far + b * far^2, or null if it cannot be told. */
+    private static double[] light(RawInfo info, RawStamp raw, SameScene.Stamp phone) {
         int cells = raw.far.length;
         double[] tone = new double[cells];
         double[] seen = new double[cells];
@@ -43,23 +114,89 @@ public final class Falloff {
             seen[n] = Math.log(q);
             far[n++] = raw.far[i];
         }
-        double[] corner = n < 150 ? null : solve(tone, seen, far, n);
-        double a = corner == null ? 0.5 : corner[0];
-        double b = corner == null ? 0 : corner[1];
-        info.shadingCols = GRID_X;
-        info.shadingRows = GRID_Y;
-        info.shading = new float[GRID_X * GRID_Y * 4];
-        double ratio = info.height / (double) info.width;
-        for (int y = 0; y < GRID_Y; y++) {
-            for (int x = 0; x < GRID_X; x++) {
-                double u = x / (GRID_X - 1.0) - 0.5;
-                double w = y / (GRID_Y - 1.0) - 0.5;
-                double d = (u * u + w * w * ratio * ratio) * 4 / (1 + ratio * ratio);
-                float g = (float) Math.exp(Math.max(0, Math.min(MOST, a * d + b * d * d)));
-                Arrays.fill(info.shading, (y * GRID_X + x) * 4, (y * GRID_X + x) * 4 + 4, g);
-            }
+        return n < 150 ? null : solve(tone, seen, far, n);
+    }
+
+    /**
+     * How much red and blue still change against green towards the corners, as a * far each. Goes
+     * by things that are nearly grey in the phone's picture.
+     */
+    private static double[] tint(RawInfo info, RawStamp raw, SameScene.Stamp phone) {
+        double[] m = new double[9];
+        for (int i = 0; i < 9; i++) {
+            m[i] = info.matrix[i];
         }
-        return info.shading[0];
+        double[] back = RawColour.inverse(m);
+        int cells = raw.far.length;
+        double[][] off = new double[2][cells];
+        double[] far = new double[cells];
+        int n = 0;
+        for (int i = 0; i < cells && back != null; i++) {
+            float y = phone.v[0][i];
+            float cb = phone.v[1][i];
+            float cr = phone.v[2][i];
+            if (raw.lost[i] || y < 40 || y > 235 || Math.hypot(cb, cr) > 0.12 * y) {
+                continue;
+            }
+            double[] p = {LightColour.linear(y + 1.402 * cr),
+                    LightColour.linear(y - 0.344136 * cb - 0.714136 * cr),
+                    LightColour.linear(y + 1.772 * cb)};
+            double[] want = new double[3];
+            for (int k = 0; k < 9; k++) {
+                want[k / 3] += back[k] * p[k % 3];
+            }
+            double green = raw.colour[1][i] * info.gains[1];
+            double red = raw.colour[0][i] * info.gains[0];
+            double blue = raw.colour[2][i] * info.gains[2];
+            if (Math.min(green, Math.min(red, blue)) < 1e-4
+                    || Math.min(want[0], Math.min(want[1], want[2])) < 1e-4) {
+                continue;
+            }
+            off[0][n] = Math.log(want[0] / want[1]) - Math.log(red / green);
+            off[1][n] = Math.log(want[2] / want[1]) - Math.log(blue / green);
+            far[n++] = raw.far[i];
+        }
+        double[] out = new double[2];
+        for (int c = 0; c < 2 && n >= 80; c++) {
+            out[c] = Math.max(-MOST_TINT, Math.min(MOST_TINT, slope(far, off[c], n)));
+        }
+        return out;
+    }
+
+    /** Slope of a straight line through the points, going by those that agree. */
+    private static double slope(double[] x, double[] y, int n) {
+        double a = 0;
+        double[] sorted = Arrays.copyOf(y, n);
+        Arrays.sort(sorted);
+        double b = sorted[n / 2];
+        double[] sizes = new double[n];
+        for (int round = 0; round < 10; round++) {
+            for (int i = 0; i < n; i++) {
+                sizes[i] = Math.abs(y[i] - a * x[i] - b);
+            }
+            double[] order = sizes.clone();
+            Arrays.sort(order);
+            double usual = Math.max(0.01, 1.48 * order[n / 2]);
+            double s = 0;
+            double sx = 0;
+            double sy = 0;
+            double sxx = 0;
+            double sxy = 0;
+            for (int i = 0; i < n; i++) {
+                double e = sizes[i] / (2 * usual);
+                double w = 1 / ((1 + e * e) * (1 + e * e));
+                s += w;
+                sx += w * x[i];
+                sy += w * y[i];
+                sxx += w * x[i] * x[i];
+                sxy += w * x[i] * y[i];
+            }
+            // Without a spread of distances there is no slope to be seen.
+            double det = (sxx + 0.004 * n) * s - sx * sx;
+            a = (sxy * s - sx * sy) / det;
+            b = (sy - a * sx) / s;
+        }
+        return a;
     }
 
     /** Least squares for seen = curve(tone) - a * far - b * far^2, ignoring what does not fit. */
@@ -123,7 +260,7 @@ public final class Falloff {
         }
         double a = x[KNOTS];
         double b = x[KNOTS + 1];
-        return usual > 0.4 || a + b < -0.1 || a + b > MOST * 1.2 ? null : new double[] {a, b};
+        return usual > 0.4 || a + b < -0.5 || a + b > MOST * 1.2 ? null : new double[] {a, b};
     }
 
     private static double[] row(double tone, double far, double low, double step) {
