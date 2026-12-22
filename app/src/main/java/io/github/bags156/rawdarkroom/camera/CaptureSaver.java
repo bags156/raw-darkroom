@@ -26,6 +26,7 @@ import io.github.bags156.rawdarkroom.photo.Finisher;
 import io.github.bags156.rawdarkroom.photo.Frame;
 import io.github.bags156.rawdarkroom.photo.Merged;
 import io.github.bags156.rawdarkroom.photo.NaturalLook;
+import io.github.bags156.rawdarkroom.photo.NightCleaner;
 import io.github.bags156.rawdarkroom.photo.Plain;
 import io.github.bags156.rawdarkroom.photo.PreviewLook;
 import io.github.bags156.rawdarkroom.photo.RawFrame;
@@ -276,6 +277,16 @@ public final class CaptureSaver {
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
         style.expected = phone.middle();
         phone = null;
+        float dirt = NightCleaner.need(o.merged);
+        long cleaned = 0;
+        if (dirt > 0f) {
+            try {
+                NightCleaner.get().clean(o.merged, dirt, ROWS);
+                cleaned = SystemClock.elapsedRealtime() - mergedAt;
+            } catch (IOException | OutOfMemoryError e) {
+                Log.w(TAG, "no night cleaning", e); // The finisher cleans too, just not as well.
+            }
+        }
         style.night = burst.night();
         style.faces = burst.faces;
         Finisher.Result[] result = new Finisher.Result[1];
@@ -290,11 +301,13 @@ public final class CaptureSaver {
         d.how = String.format(Locale.US, "RAW burst: %d×%d, camera %s at %.2f×, ISO %d, %s s\n"
                         + "%d normal, %d short, %d long frames; %.0f%% agreed\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, night %.1f, faces %d, HDR %s\n"
-                        + "Merge %d ms, finish %d ms, memory %d of %d MB\n%s, noise ×%.1f",
+                        + "Merge %d ms, night cleaning %d ms (%.0f%%), finish %d ms, memory %d of %d MB\n"
+                        + "%s, noise ×%.1f",
                 o.merged.width, o.merged.height, burst.raw.lens, burst.zoom, burst.iso,
                 shutter(burst.exposureNs), kinds[0], kinds[1], kinds[2], 100 * o.agreement,
                 r.noise, r.exposureStops, r.shadowLift, style.night, burst.faces.length,
-                r.gainMap != null ? "yes" : "no", mergedAt - started, done - mergedAt,
+                r.gainMap != null ? "yes" : "no", mergedAt - started, cleaned, 100 * dirt,
+                done - mergedAt - cleaned,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
                 Runtime.getRuntime().maxMemory() >> 20, setup.notes, o.noiseCorrection);
         return d;

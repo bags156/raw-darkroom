@@ -46,7 +46,51 @@ public final class Benchmark {
                     + ", 2 dark " + ms(t2, t3) + ", close " + ms(t3, t4) + ", finish " + ms(t4, t5)
                     + ", total " + ms(t0, t5) + " ms");
         }
+        raw(width, height, rows);
         pool.shutdown();
+    }
+
+    /** Nine RAW frames, the night network, and finishing. */
+    private static void raw(int w, int h, Rows rows) throws Exception {
+        final char[] d = new char[w * h];
+        Random random = new Random(7);
+        int[] grain = new int[1 << 14];
+        for (int i = 0; i < grain.length; i++) {
+            grain[i] = (int) (random.nextGaussian() * 12);
+        }
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int v = 180 + ((x / 97 + y / 61) % 3) * 90;
+                d[y * w + x] = (char) Math.max(0, v + grain[(x * 7 + y * 131) & 16383]);
+            }
+        }
+        RawInfo info = new RawInfo();
+        info.width = w;
+        info.height = h;
+        java.util.Arrays.fill(info.black, 64f);
+        RawFrame[] frames = new RawFrame[9];
+        for (int k = 0; k < frames.length; k++) {
+            // Shifted by whole cells, so that the frames really move.
+            final int shift = 2 * w * (k % 4);
+            frames[k] = new RawFrame((y, n, out) -> {
+                for (int r = 0; r < n; r++) {
+                    int from = (y + r) * w + shift;
+                    System.arraycopy(d, from < d.length ? from : (y + r) * w, out, r * w, w);
+                }
+            }, 1f, 6e-4f, 2e-5f);
+        }
+        for (int round = 1; round <= 2; round++) {
+            long t0 = System.nanoTime();
+            Merged m = RawMerger.merge(info, frames, 0, RawView.whole(info), rows).merged;
+            long t1 = System.nanoTime();
+            NightCleaner.get().clean(m, 1f, rows);
+            long t2 = System.nanoTime();
+            Finisher.finish(m, Style.camera(NaturalLook.Source.RAW, true, 1f), rows,
+                    (argb, y, count) -> { });
+            long t3 = System.nanoTime();
+            System.out.println("RAW round " + round + ": 9 frames " + ms(t0, t1) + ", night cleaning "
+                    + ms(t1, t2) + ", finish " + ms(t2, t3) + ", total " + ms(t0, t3) + " ms");
+        }
     }
 
     private static long ms(long from, long to) {
