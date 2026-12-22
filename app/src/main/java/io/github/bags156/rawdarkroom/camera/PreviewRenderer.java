@@ -4,9 +4,11 @@ import android.graphics.SurfaceTexture;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES30;
 import android.opengl.GLSurfaceView;
+import android.os.SystemClock;
 import android.util.Log;
 
 import io.github.bags156.rawdarkroom.core.Lut3D;
+import io.github.bags156.rawdarkroom.photo.Glimpse;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -111,6 +113,15 @@ public final class PreviewRenderer implements GLSurfaceView.Renderer {
     private int lutSize;
     private volatile float mix = 1f;
 
+    private static final int GLIMPSE_W = 96;
+    private static final int GLIMPSE_H = 128;
+    private int viewWidth;
+    private int viewHeight;
+    private int smallFrame;
+    private final ByteBuffer smallPixels = ByteBuffer.allocateDirect(4 * GLIMPSE_W * GLIMPSE_H);
+    private volatile Glimpse glimpse;
+    private volatile long glimpseTime;
+
     public PreviewRenderer(GLSurfaceView view, Listener listener) {
         this.view = view;
         this.listener = listener;
@@ -163,6 +174,7 @@ public final class PreviewRenderer implements GLSurfaceView.Renderer {
         }
         lutSize = 0;
         pendingLut = currentLut;
+        prepareGlimpse();
 
         if (surfaceTexture != null) {
             surfaceTexture.release();
@@ -174,7 +186,65 @@ public final class PreviewRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceChanged(GL10 unused, int width, int height) {
+        viewWidth = width;
+        viewHeight = height;
         GLES30.glViewport(0, 0, width, height);
+    }
+
+    /** What the viewfinder shows right now, tiny and without the look; null if unknown. */
+    public Glimpse glimpse() {
+        return SystemClock.uptimeMillis() - glimpseTime < 1500 ? glimpse : null;
+    }
+
+    /** Draws the camera frame once more, very small, and keeps a copy of the pixels. */
+    private void takeGlimpse() {
+        long now = SystemClock.uptimeMillis();
+        if (now - glimpseTime < 300 || smallFrame == 0) {
+            return;
+        }
+        for (int i = 0; i < 8 && GLES30.glGetError() != GLES30.GL_NO_ERROR; i++) {
+            Log.w(TAG, "earlier GL error"); // Not ours.
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, smallFrame);
+        GLES30.glViewport(0, 0, GLIMPSE_W, GLIMPSE_H);
+        if (lutCapable) {
+            GLES30.glUniform1f(uMix, 0f);
+        }
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
+        smallPixels.position(0);
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1);
+        GLES30.glReadPixels(0, 0, GLIMPSE_W, GLIMPSE_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE,
+                smallPixels);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        GLES30.glViewport(0, 0, viewWidth, viewHeight);
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+            smallFrame = 0; // Not on this phone, then.
+            return;
+        }
+        int[] argb = new int[GLIMPSE_W * GLIMPSE_H];
+        for (int i = 0; i < argb.length; i++) {
+            argb[i] = 0xFF000000 | (smallPixels.get(4 * i) & 0xFF) << 16
+                    | (smallPixels.get(4 * i + 1) & 0xFF) << 8 | (smallPixels.get(4 * i + 2) & 0xFF);
+        }
+        glimpse = new Glimpse(GLIMPSE_W, GLIMPSE_H, argb);
+        glimpseTime = now;
+    }
+
+    private void prepareGlimpse() {
+        int[] id = new int[2];
+        GLES30.glGenTextures(1, id, 0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id[0]);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, GLIMPSE_W, GLIMPSE_H, 0,
+                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST);
+        GLES30.glGenFramebuffers(1, id, 1);
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, id[1]);
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_TEXTURE_2D, id[0], 0);
+        boolean ok = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+                == GLES30.GL_FRAMEBUFFER_COMPLETE;
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        smallFrame = ok ? id[1] : 0;
     }
 
     @Override
@@ -223,6 +293,7 @@ public final class PreviewRenderer implements GLSurfaceView.Renderer {
         GLES30.glVertexAttribPointer(aTexCoord, 2, GLES30.GL_FLOAT, false, 16, quad);
         GLES30.glEnableVertexAttribArray(aTexCoord);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
+        takeGlimpse();
         GLES30.glDisableVertexAttribArray(aPosition);
         GLES30.glDisableVertexAttribArray(aTexCoord);
     }

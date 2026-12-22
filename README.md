@@ -74,10 +74,12 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
    give, are recognised and replaced; how much the corners darken is worked out from the phone's own
    picture if it is not reported. Brightness follows the phone's exposure meter, and what is grey in
-   the phone's picture is grey in ours.
-4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant. If
-   the view or the colours do not match, the ordinary frames below are used instead, and after two
-   misses in a row that lens stays with them until the next update.
+   the phone's picture is grey in ours. Which sensor pixels are red and which are blue is not taken
+   on trust either: all four possible layouts are tried against the phone's picture.
+4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant, and
+   that frame with a tiny copy of the viewfinder. If the view or the colours do not match, the
+   ordinary frames below are used instead, and after two misses in a row that lens stays with them
+   until the next update.
 5. **Night cleaning.** In dim light a small neural network (about 107,000 numbers, in the app, no
    Internet) removes what noise is left. See `tools/night`.
 6. **Finishing, colour and HDR** as below.
@@ -297,7 +299,9 @@ The RAW darkroom:
   them, and which lenses they work on.
 - `photo/`: the photo engine, pure Java, unit-tested. `RawFlow` and `RawMerger` make one clean
   photo from RAW frames, `Aligner` and `BurstMerger` from ordinary ones, `NightCleaner` runs the
-  night network, `SameScene` is the self-check, `Finisher` does noise, detail, tone and colour, `Style` has the dials.
+  night network, `FilterPattern` finds red and blue on the sensor, `Glimpse` is the viewfinder's
+  tiny copy, `SameScene` is the self-check, `Finisher` does noise, detail, tone and colour, `Style`
+  has the dials.
 - `tools/night/`: how the night network was trained, to do it again or improve it.
 - `tools/camera-test.sh`: takes photos on an emulator (run by the Camera test workflow).
 - `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.

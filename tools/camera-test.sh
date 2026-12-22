@@ -82,6 +82,17 @@ sleep 6
 shoot back-without-raw
 adb shell am force-stop "$PKG"
 adb shell "sed -i '/raw_wanted/s#<boolean name=\"raw_wanted\" value=\"false\" />##' $PREFS"
+# Make the app misread red and blue, first in the RAW frames, then in the ordinary ones. It has to
+# notice by itself, and check-photos.py compares the results with the first photo.
+for fault in raw frames; do
+  adb shell am force-stop "$PKG"
+  adb shell "sed -i '/raw_filter_/d; /frames_exchanged_/d; s#</map>#<string name=\"test_fault\">$fault</string></map>#' $PREFS"
+  adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+  sleep 6
+  shoot "back-fault-$fault"
+  adb shell am force-stop "$PKG"
+  adb shell "sed -i 's#<string name=\"test_fault\">$fault</string>##' $PREFS"
+done
 adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
 sleep 6
 

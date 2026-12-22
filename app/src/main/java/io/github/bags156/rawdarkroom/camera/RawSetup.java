@@ -16,7 +16,9 @@ import android.util.Rational;
 import android.util.SizeF;
 
 import io.github.bags156.rawdarkroom.photo.Falloff;
+import io.github.bags156.rawdarkroom.photo.FilterPattern;
 import io.github.bags156.rawdarkroom.photo.LightColour;
+import io.github.bags156.rawdarkroom.photo.Merged;
 import io.github.bags156.rawdarkroom.photo.RawColour;
 import io.github.bags156.rawdarkroom.photo.RawFrame;
 import io.github.bags156.rawdarkroom.photo.RawInfo;
@@ -34,8 +36,16 @@ final class RawSetup {
 
     /** This burst cannot be developed properly; the message says why. */
     static final class Unusable extends Exception {
+        /** Nothing is known to be wrong with this lens; the next photo may tell. */
+        final boolean undecided;
+
         Unusable(String why) {
+            this(why, false);
+        }
+
+        Unusable(String why, boolean undecided) {
             super(why);
+            this.undecided = undecided;
         }
     }
 
@@ -45,6 +55,8 @@ final class RawSetup {
     /** For the report. */
     String notes = "";
 
+    /** Nothing has shown yet that red and blue are where the phone says. */
+    private boolean unproven;
     /** The phone does not say how dark the corners get. */
     private boolean findFalloff;
     /** Share of the sensor's width in the photo. */
@@ -92,9 +104,7 @@ final class RawSetup {
         if (first == null) {
             throw new Unusable("RAW exposures do not match");
         }
-        setup.describe(context, burst, raw, first);
-        RawStamp stamp = new RawStamp(setup.info,
-                setup.frames[RawMerger.sharpest(setup.info, setup.frames)], setup.shown);
+        RawStamp stamp = setup.describe(context, burst, raw, first, phone);
         float[] light = LightColour.match(setup.info, stamp, phone);
         setup.notes += String.format(Locale.US, ", light ×%.2f/%.2f", light[0], light[1]);
         if (setup.findFalloff) {
@@ -126,8 +136,8 @@ final class RawSetup {
         return new double[] {s > 0 ? s : 1.5e-4 * g, o > 0 ? o : 5e-7 * g * g + 4e-7};
     }
 
-    private void describe(Context context, Burst burst, RawBurst raw, TotalCaptureResult r)
-            throws Unusable {
+    private RawStamp describe(Context context, Burst burst, RawBurst raw, TotalCaptureResult r,
+            SameScene.Stamp phone) throws Unusable {
         CameraCharacteristics c = raw.chars;
         // On a camera made of several, the frames come from whichever one was in use.
         String physical = r.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
@@ -149,15 +159,66 @@ final class RawSetup {
         for (int i = 0; i < 4; i++) {
             info.cfa[i] = pattern[(((i >> 1) + raw.top) & 1) * 2 + (((i & 1) + raw.left) & 1)];
         }
+        if (burst.fault.equals("raw")) {
+            for (int i = 0; i < 4; i++) {
+                info.cfa[i] = 2 - info.cfa[i];
+            }
+        }
         levels(c, r, raw);
+        view(context, burst, raw, c, r);
+        RawStamp stamp = new RawStamp(info, frames[RawMerger.sharpest(info, frames)], shown);
+        String filter = filter(context, raw, stamp, phone);
         colour(c, r);
         shading(c, r);
-        view(context, burst, raw, c, r);
-        notes = String.format(Locale.US, "%d×%d filter %d black %.0f white %.0f balance %.2f/%.2f "
+        notes = String.format(Locale.US, "%d×%d filter %s black %.0f white %.0f balance %.2f/%.2f "
                         + "matrix %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f", info.width,
-                info.height, cfa, info.black[0], info.white, info.gains[0], info.gains[2],
+                info.height, filter, info.black[0], info.white, info.gains[0], info.gains[2],
                 info.matrix[0], info.matrix[1], info.matrix[2], info.matrix[3], info.matrix[4],
                 info.matrix[5], info.matrix[6], info.matrix[7], info.matrix[8]) + notes;
+        return stamp;
+    }
+
+    /**
+     * Settles which pixels are red and blue. The phone's word is not enough: photos from a
+     * OnePlus 15 came out with the two exchanged.
+     */
+    private String filter(Context context, RawBurst raw, RawStamp stamp, SameScene.Stamp phone) {
+        FilterPattern found = FilterPattern.find(info.cfa, stamp, phone);
+        String stated = FilterPattern.name(info.cfa);
+        int[] known = RawPolicy.pattern(context, raw.lens);
+        if (found.sure) {
+            info.cfa = found.cfa;
+            RawPolicy.setPattern(context, raw.lens, found.cfa);
+        } else if (known != null) {
+            info.cfa = known;
+        } else {
+            unproven = true;
+        }
+        stamp.arrange(info.cfa);
+        String used = FilterPattern.name(info.cfa);
+        return String.format(Locale.US, "%s (%s, %s, fits %.2f)", used,
+                used.equals(stated) ? "as stated" : "stated " + stated,
+                found.sure ? "seen" : (unproven ? "unproven" : "seen before"), found.fit);
+    }
+
+    /**
+     * Has the last word on whether the merged photo is right.
+     *
+     * @throws Unusable if it is not, or if red and blue may have changed places
+     */
+    void check(Context context, Burst burst, Merged merged, SameScene.Stamp phone)
+            throws Unusable {
+        String mismatch = SameScene.mismatch(merged, phone);
+        if (mismatch != null) {
+            throw new Unusable(mismatch + "; " + notes, unproven);
+        }
+        if (unproven) {
+            if (!SameScene.provesRedAndBlue(merged, phone)) {
+                throw new Unusable("nothing in view tells red from blue on this lens yet; " + notes,
+                        true);
+            }
+            RawPolicy.setPattern(context, burst.raw.lens, info.cfa);
+        }
     }
 
     private void levels(CameraCharacteristics c, CaptureResult r, RawBurst raw) throws Unusable {

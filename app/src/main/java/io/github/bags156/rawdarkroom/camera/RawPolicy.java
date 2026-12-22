@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
+import io.github.bags156.rawdarkroom.photo.FilterPattern;
 
 import java.util.Map;
 
@@ -17,6 +18,9 @@ final class RawPolicy {
     private static final String KEY_VERSION = "raw_version";
     private static final String LENS = "raw_lens_";
     private static final String NOTE = "raw_note_";
+    /** Which pixels of a lens's sensor are red and blue, once a photo has shown it. */
+    private static final String PATTERN = "raw_filter_";
+    private static final String EXCHANGED = "frames_exchanged_";
     /** One bad photo can be bad luck; two in a row are not. */
     private static final int STRIKES = 2;
 
@@ -51,6 +55,24 @@ final class RawPolicy {
         boolean again = p.getString(LENS + lens, "").startsWith("failed");
         String word = certain || STRIKES <= 1 || again ? "off: " : "failed once: ";
         p.edit().putString(LENS + lens, word + why).apply();
+    }
+
+    /** What {@link #setPattern} stored, or null if no photo has shown it yet. */
+    static int[] pattern(Context context, String lens) {
+        return FilterPattern.parse(prefs(context).getString(PATTERN + lens, ""));
+    }
+
+    static void setPattern(Context context, String lens, int[] cfa) {
+        prefs(context).edit().putString(PATTERN + lens, FilterPattern.name(cfa)).apply();
+    }
+
+    /** Whether this camera's ordinary frames were last seen with red and blue exchanged. */
+    static boolean exchanged(Context context, String cameraId) {
+        return prefs(context).getBoolean(EXCHANGED + cameraId, false);
+    }
+
+    static void setExchanged(Context context, String cameraId, boolean exchanged) {
+        prefs(context).edit().putBoolean(EXCHANGED + cameraId, exchanged).apply();
     }
 
     /** Why RAW was not even tried, for the lens test. */
@@ -91,7 +113,8 @@ final class RawPolicy {
     private static SharedPreferences.Editor clear(SharedPreferences p) {
         SharedPreferences.Editor e = p.edit();
         for (String key : p.getAll().keySet()) {
-            if (key.startsWith(LENS) || key.startsWith(NOTE)) {
+            if (key.startsWith(LENS) || key.startsWith(NOTE) || key.startsWith(PATTERN)
+                    || key.startsWith(EXCHANGED)) {
                 e.remove(key);
             }
         }
