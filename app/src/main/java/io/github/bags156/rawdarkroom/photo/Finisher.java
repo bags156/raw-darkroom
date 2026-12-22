@@ -120,6 +120,8 @@ public final class Finisher {
     /** Output stops for a base brightness in stops. */
     private float[] tone;
     private float exposure = 1f;
+    /** How much to change red, green and blue to take the yellow out of lamp light. */
+    private final float[] lamp = {1f, 1f, 1f};
     /** The colour look for this scene, or null. */
     private Lut3D look;
     /** How much each 8x8 cell belongs to a face, 0..1; null without faces. */
@@ -141,7 +143,13 @@ public final class Finisher {
             throws InterruptedException {
         Finisher f = new Finisher(m, style, rows);
         f.measureNoise();
+        if (style.specks > 0f) {
+            short[][] c = ColourSpecks.remove(m, style.specks, rows);
+            System.arraycopy(c[0], 0, m.cb, 0, m.cb.length);
+            System.arraycopy(c[1], 0, m.cr, 0, m.cr.length);
+        }
         f.cleanColour();
+        f.findLight();
         f.buildTone();
         f.render(sink);
         return f.result;
@@ -617,6 +625,42 @@ public final class Finisher {
         return (short) Math.max(-32767, Math.min(32767, Math.round(v * Merged.SCALE)));
     }
 
+    /**
+     * Lamp light. Phones leave a good part of its yellow in their ordinary frames, and what we
+     * take for white follows them. The phone's own camera takes more of it out: compared on a
+     * photo of the same room, its red was 1.05 and its blue 1.12 times ours, against green.
+     */
+    private void findLight() {
+        double red = 0;
+        double green = 0;
+        double blue = 0;
+        int step = Math.max(1, ch / 150);
+        for (int r = step / 2; r < ch; r += step) {
+            for (int x = step / 2; x < cw; x += step) {
+                float y = m.y[2 * r * w + 2 * x] * (1f / Merged.SCALE);
+                if (y < 30f || y > 225f) {
+                    continue;
+                }
+                float b = cb[r * cw + x] * (1f / Merged.SCALE);
+                float d = cr[r * cw + x] * (1f / Merged.SCALE);
+                double g = Math.max(1e-3, Curves.linear(y - 0.344136f * b - 0.714136f * d));
+                // Every spot counts alike, bright or dark.
+                red += Curves.linear(y + 1.402f * d) / g;
+                blue += Curves.linear(y + 1.772f * b) / g;
+                green++;
+            }
+        }
+        if (green < 100 || style.dim <= 0f) {
+            return;
+        }
+        float yellow = 1f - NaturalLook.step(0.55f, 0.85f, (float) (blue / green));
+        float warm = NaturalLook.step(1.02f, 1.2f, (float) (red / green));
+        float k = style.dim * yellow * warm;
+        lamp[0] = 1f + 0.015f * k;
+        lamp[1] = 1f - 0.022f * k;
+        lamp[2] = 1f + 0.075f * k;
+    }
+
     // --------------------------------------------------------------------------------- Tone
 
     /** The brightness tone mapping works on: luminance, leaning towards the strongest channel. */
@@ -1019,6 +1063,13 @@ public final class Finisher {
                     float red = Curves.linear(y + 1.402f * pr);
                     float green = Curves.linear(y - 0.344136f * pb - 0.714136f * pr);
                     float blue = Curves.linear(y + 1.772f * pb);
+                    if (lamp[2] != 1f) {
+                        // White is white already.
+                        float fade = Math.max(0f, Math.min(1f, (1f - green) * 3f));
+                        red *= 1f + (lamp[0] - 1f) * fade;
+                        green *= 1f + (lamp[1] - 1f) * fade;
+                        blue *= 1f + (lamp[2] - 1f) * fade;
+                    }
 
                     float own = brightness(red, green, blue);
                     float stops = log2(own);

@@ -9,12 +9,22 @@ public final class Glimpse {
 
     public final int width;
     public final int height;
+    /** From the bottom row up, as graphics chips hand it over. */
     private final int[] argb;
 
     public Glimpse(int width, int height, int[] argb) {
         this.width = width;
         this.height = height;
         this.argb = argb;
+    }
+
+    /** The picture as it was on screen, first row at the top, packed ARGB. */
+    public int[] picture() {
+        int[] out = new int[argb.length];
+        for (int y = 0; y < height; y++) {
+            System.arraycopy(argb, (height - 1 - y) * width, out, y * width, width);
+        }
+        return out;
     }
 
     /**

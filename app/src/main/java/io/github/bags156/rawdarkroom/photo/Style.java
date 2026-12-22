@@ -23,6 +23,10 @@ public final class Style {
     public float toneMatch = 0.45f;
     /** How dark the scene was: 0 in daylight to 1 at night. */
     public float night;
+    /** Whether it was taken in dim light such as a lit room: 0 no, 1 yes. */
+    public float dim;
+    /** Coloured specks to expect that calm areas do not show, 0 to 1; see {@link ColourSpecks}. */
+    public float specks;
     /** Middle brightness, 0..255, of the phone's own picture of this scene; 0 if unknown. */
     public float expected;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
@@ -48,6 +52,17 @@ public final class Style {
     public float denoiseColour = 1.0f;
     /** Most extra brightness for highlights on an HDR screen, in stops; 0 for none. */
     public float hdrStops = 1.5f;
+
+    /**
+     * Prepares for ordinary frames taken with the sensor turned up: {@code how} is 0 to 1. What
+     * the phone's own smoothing left at edges is as much noise as detail, so it is not sharpened
+     * as much.
+     */
+    public void expectSpecks(float how) {
+        specks = how;
+        detailFine -= 0.6f * how * (detailFine - 1f);
+        detailMedium -= 0.35f * how * (detailMedium - 1f);
+    }
 
     /** The camera's rendering, with the Natural look at a strength or without it. */
     public static Style camera(NaturalLook.Source source, boolean natural, float strength) {

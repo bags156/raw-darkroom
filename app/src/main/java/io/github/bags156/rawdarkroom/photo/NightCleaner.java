@@ -30,6 +30,8 @@ public final class NightCleaner {
     private static final float MOST_REMOVED = 0.94f;
 
     private static NightCleaner loaded;
+    /** The same network in machine code, or 0. */
+    private long fast;
 
     /** Kernels as [output][input][tap], and one bias per output. */
     private static final class Layer {
@@ -59,20 +61,26 @@ public final class NightCleaner {
 
     private NightCleaner(InputStream in) throws IOException {
         DataInputStream d = new DataInputStream(in);
+        java.nio.FloatBuffer flat = java.nio.FloatBuffer.allocate(1 << 17);
         for (Layer l : new Layer[] {e1, e2, d1, e3, e4, d2, m1, m2, m3, u2, f2, u1, f1, out}) {
             for (float[][] o : l.k) {
                 for (float[] i : o) {
                     for (int t = 0; t < i.length; t++) {
                         i[t] = half(d.readUnsignedShort());
+                        flat.put(i[t]);
                     }
                 }
             }
             for (int o = 0; o < l.bias.length; o++) {
                 l.bias[o] = half(d.readUnsignedShort());
+                flat.put(l.bias[o]);
             }
         }
         if (d.read() != -1) {
             throw new IOException("unexpected data after the network");
+        }
+        if (Native.ready()) {
+            fast = Native.net(java.util.Arrays.copyOf(flat.array(), flat.position()));
         }
     }
 
@@ -110,14 +118,37 @@ public final class NightCleaner {
     public void clean(final Merged m, final float strength, Rows rows) throws InterruptedException {
         final int cw = m.width / 2;
         final int ch = m.height / 2;
-        final int coreW = TW - 2 * HALO;
-        final int coreH = TH - 2 * HALO;
+        final boolean quick = fast != 0 && Native.ready();
+        final int coreW = quick ? Native.tileWidth() : TW - 2 * HALO;
+        final int coreH = quick ? Native.tileHeight() : TH - 2 * HALO;
         final int cols = (cw + coreW - 1) / coreW;
         final int lines = (ch + coreH - 1) / coreH;
         final char[] y = new char[m.y.length];
         final short[] cb = new short[m.cb.length];
         final short[] cr = new short[m.cr.length];
         final float amount = MOST_REMOVED * strength;
+        if (quick) {
+            final ConcurrentLinkedQueue<Long> tiles = new ConcurrentLinkedQueue<>();
+            try {
+                rows.each(cols * lines, 1, (from, to) -> {
+                    Long kept = tiles.poll();
+                    long t = kept != null ? kept : Native.tile();
+                    for (int i = from; i < to; i++) {
+                        int x0 = (i % cols) * coreW;
+                        int y0 = (i / cols) * coreH;
+                        Native.clean(fast, t, m.y, m.cb, m.cr, y, cb, cr, m.width, m.height, x0, y0,
+                                Math.min(cw, x0 + coreW), Math.min(ch, y0 + coreH), amount);
+                    }
+                    tiles.add(t);
+                });
+            } finally {
+                for (Long t : tiles) {
+                    Native.freeTile(t);
+                }
+            }
+            take(m, y, cb, cr, strength);
+            return;
+        }
         // One tile's memory per core, about 20 MB, used again and again.
         final ConcurrentLinkedQueue<Tile> spare = new ConcurrentLinkedQueue<>();
         rows.each(cols * lines, 2, (from, to) -> {
@@ -133,6 +164,10 @@ public final class NightCleaner {
             }
             spare.add(t);
         });
+        take(m, y, cb, cr, strength);
+    }
+
+    private static void take(Merged m, char[] y, short[] cb, short[] cr, float strength) {
         System.arraycopy(y, 0, m.y, 0, y.length);
         System.arraycopy(cb, 0, m.cb, 0, cb.length);
         System.arraycopy(cr, 0, m.cr, 0, cr.length);

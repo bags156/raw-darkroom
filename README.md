@@ -17,7 +17,7 @@ phones.
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.7. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+**Status: v0.8. The photo engine is unit-tested and was tuned on real handheld phone bursts and
 RAW files from other cameras. Taking, processing and saving photos, RAW bursts included, is tested
 on an Android emulator with virtual cameras. It has not been measured or tuned on a OnePlus 15
 yet.** See "Known limits".
@@ -61,10 +61,10 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
 
 **With RAW bursts** (the default where the phone allows them):
 
-1. **Capture.** 7 RAW frames in good light and up to 15 in the dark, at the exposure the viewfinder
-   shows; then 2 at an eighth of it for the highlights and 2 or 3 at up to four times it (never
-   longer than an eighth of a second) for the shadows. A few of the phone's ordinary frames are
-   taken in the same instant.
+1. **Capture.** 6 RAW frames in good light and up to 10 in the dark, at the exposure the viewfinder
+   shows; then 2 at an eighth of it for the highlights and 2 at up to four times it (never longer
+   than an eighth of a second) for the shadows. A few of the phone's ordinary frames are taken in
+   the same instant. If the RAW frames do not come, the app stops waiting within about a second.
 2. **Merge on the sensor's own numbers.** Movement is measured to a small fraction of a pixel, and
    the frames are combined without guessing the missing colours of each pixel first: hand shake
    moves every colour over every spot, so the burst fills them in. Each reading counts by how much
@@ -94,13 +94,18 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    measured from the burst itself. Whatever moved keeps the leader's version, so no ghosts.
 3. **Highlights.** Where the photo is blown out, the darker frames fill in what was really there.
    How much darker they are is measured from the pictures rather than taken on trust.
-4. **Finishing.** Leftover colour blotches are cleaned (both colour axes together, so hues do not
+4. **Finishing.** In dim light, coloured specks that the phone's smoothing left in fine texture are
+   taken out first. Leftover colour blotches are cleaned (both colour axes together, so hues do not
    shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
    bright ones by region, but only as far as the scene needs it.
 5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
    gentler in harsh light, calmer where colours are already vivid), then an Ultra HDR gain map, so
    real highlights glow on an HDR screen (Android 14 and later).
+
+The slow steps of the RAW path run in machine code (`app/src/main/cpp`), several times faster than
+the Java versions, which remain for phones without it and as the reference
+(`tools/native-test.sh` compares the two).
 
 This happens in the background, so you can take the next photo meanwhile; an arc circles the
 shutter until it is done. The lens test shows how long your last photo took. If anything
@@ -114,7 +119,7 @@ the same way.
 Settings (•••) → **Lens test**. It lists every camera ColorOS shows the app, with each lens's
 focal length, zoom range, photo sizes, RAW support, night and HDR modes offered to apps, and
 Ultra HDR support, then sums it up in plain words. It also reports how your last photo was made:
-RAW or not (and why not), frames merged, highlights recovered, noise, and timing. The switch
+how long capturing took, RAW or not (and why not), frames merged, highlights recovered, noise, and timing. The switch
 **RAW bursts** turns them off and on, and gives every lens a new chance. After you have tapped each zoom button in the
 camera, it also shows which lens each one really used. **Share report** sends the whole thing as
 text.
@@ -302,6 +307,7 @@ The RAW darkroom:
   night network, `FilterPattern` finds red and blue on the sensor, `Glimpse` is the viewfinder's
   tiny copy, `SameScene` is the self-check, `Finisher` does noise, detail, tone and colour, `Style`
   has the dials.
+- `app/src/main/cpp/`: the RAW merge and the night network in C++.
 - `tools/night/`: how the night network was trained, to do it again or improve it.
 - `tools/camera-test.sh`: takes photos on an emulator (run by the Camera test workflow).
 - `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.

@@ -25,6 +25,7 @@ import io.github.bags156.rawdarkroom.photo.BurstMerger;
 import io.github.bags156.rawdarkroom.photo.Finisher;
 import io.github.bags156.rawdarkroom.photo.Frame;
 import io.github.bags156.rawdarkroom.photo.Merged;
+import io.github.bags156.rawdarkroom.photo.Native;
 import io.github.bags156.rawdarkroom.photo.NaturalLook;
 import io.github.bags156.rawdarkroom.photo.NightCleaner;
 import io.github.bags156.rawdarkroom.photo.Plain;
@@ -219,7 +220,8 @@ public final class CaptureSaver {
         long started = SystemClock.elapsedRealtime();
         Style style = style(look, strength);
         Bitmap photo = null;
-        String how = checkColours(app, burst);
+        String how = String.format(Locale.US, "Capture %d ms, %s engine\n", burst.took,
+                Native.ready() ? "fast" : "slow") + checkColours(app, burst);
         if (burst.raw != null) {
             try {
                 Developed d = develop(app, burst, look, strength, started);
@@ -230,7 +232,8 @@ public final class CaptureSaver {
                 // The ordinary frames of the same moment are still there.
                 Log.w(TAG, "RAW not used", e);
                 if (!(e instanceof RawSetup.Unusable) || !((RawSetup.Unusable) e).undecided) {
-                    RawPolicy.failed(app, burst.raw.lens, reason(e), false);
+                    // Waiting for frames that never come again would only cost time.
+                    RawPolicy.failed(app, burst.raw.lens, reason(e), burst.raw.shots.isEmpty());
                 }
                 how += "RAW not used: " + reason(e) + "\n";
             }
@@ -241,6 +244,8 @@ public final class CaptureSaver {
                 long mergedAt = SystemClock.elapsedRealtime();
                 Finisher.Result[] result = new Finisher.Result[1];
                 style.night = burst.night();
+                style.dim = burst.dim();
+                style.expectSpecks(burst.specks());
                 style.faces = burst.faces;
                 photo = finish(merged, style, burst.rotation, result);
                 long done = SystemClock.elapsedRealtime();
@@ -287,10 +292,10 @@ public final class CaptureSaver {
         }
         String by = "checked with the viewfinder";
         if (exchanged == null) {
-            exchanged = RawPolicy.exchanged(app, burst.cameraId);
+            exchanged = RawPolicy.exchanged(app, burst.lens);
             by = "as before; the viewfinder could not tell";
         } else {
-            RawPolicy.setExchanged(app, burst.cameraId, exchanged);
+            RawPolicy.setExchanged(app, burst.lens, exchanged);
         }
         burst.exchanged = exchanged;
         return (exchanged ? "Red and blue were exchanged in the ordinary frames, put right ("
@@ -328,6 +333,7 @@ public final class CaptureSaver {
             }
         }
         style.night = burst.night();
+        style.dim = burst.dim();
         style.faces = burst.faces;
         Finisher.Result[] result = new Finisher.Result[1];
         Developed d = new Developed();

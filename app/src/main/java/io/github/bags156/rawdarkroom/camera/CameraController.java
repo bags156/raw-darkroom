@@ -65,7 +65,11 @@ public final class CameraController {
     private static final long FOCUS_WAIT_MS = 500;
     /** Bursts stop here, so that nobody has to hold still for long. */
     private static final long BURST_NS = 900_000_000L;
-    private static final long BURST_TIMEOUT_MS = 6_000;
+    private static final long BURST_TIMEOUT_MS = 5_000;
+    /** Nothing new for this long means that nothing more will come. */
+    private static final long QUIET_MS = 1_000;
+    /** The same once the camera has reported on every frame: only stragglers are missing. */
+    private static final long STRAGGLER_MS = 300;
     private static final long LABEL_WAIT_MS = 600;
     /** How much darker the highlight frames are, and how many: some cameras need a frame or two. */
     private static final double DARKER = 6.0;
@@ -74,7 +78,7 @@ public final class CameraController {
     /** RAW frames larger than this take too long to develop. */
     private static final long MAX_RAW_PIXELS = 17_000_000L;
     private static final long RAW_BURST_NS = 1_300_000_000L;
-    private static final long RAW_TIMEOUT_MS = 9_000;
+    private static final long RAW_TIMEOUT_MS = 5_000;
     /** Ordinary frames taken along with the RAW ones, in case those cannot be used. */
     private static final int SPARE_FRAMES = 4;
     private static final double RAW_DARKER = 8.0;
@@ -175,6 +179,9 @@ public final class CameraController {
     private Size rawSize;
     private ImageReader rawReader;
     private Burst burst;
+    private long burstStarted;
+    /** When the last frame or report of this burst arrived. */
+    private long news;
     /** The shutter was pressed again during a burst: take another when it is done. */
     private boolean again;
     private int againOrientation;
@@ -560,6 +567,7 @@ public final class CameraController {
             if (image == null || burst == null || burst.raw == null) {
                 return;
             }
+            news = SystemClock.uptimeMillis();
             try {
                 burst.raw.add(image);
             } catch (ErrnoException | RuntimeException e) {
@@ -596,6 +604,7 @@ public final class CameraController {
             if (image == null || burst == null) {
                 return;
             }
+            news = SystemClock.uptimeMillis();
             try {
                 burst.add(image);
             } catch (ErrnoException | RuntimeException e) {
@@ -919,6 +928,8 @@ public final class CameraController {
         Burst b = new Burst(info.photoSize.getWidth(), info.photoSize.getHeight(),
                 pendingOrientation, System.currentTimeMillis());
         b.cameraId = info.id;
+        b.lens = RawPolicy.lens(info.id, lastPhysical);
+        burstStarted = SystemClock.uptimeMillis();
         b.zoom = zoom;
         b.flash = withFlash;
         b.exposureNs = seenExposure;
@@ -968,12 +979,26 @@ public final class CameraController {
     private void send(final Burst b, List<CaptureRequest> requests, long timeout)
             throws CameraAccessException {
         burst = b;
+        news = SystemClock.uptimeMillis();
         session.captureBurst(requests, burstCallback, camera);
-        camera.postDelayed(() -> {
-            if (burst == b) {
-                deliverBurst(); // Late frames are not worth waiting for.
+        camera.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (burst != b) {
+                    return;
+                }
+                long now = SystemClock.uptimeMillis();
+                boolean allReported = b.raw != null && b.raw.reported >= b.raw.asked
+                        && b.photos() >= b.expected;
+                boolean begun = b.photos() > 0 || (b.raw != null && b.raw.reported > 0);
+                long quiet = allReported ? STRAGGLER_MS : (begun ? QUIET_MS : 2 * QUIET_MS);
+                if (now - news > quiet || now - burstStarted > timeout) {
+                    deliverBurst(); // Late frames are not worth waiting for.
+                } else {
+                    camera.postDelayed(this, 50);
+                }
             }
-        }, timeout);
+        }, 50);
     }
 
     private void abandon(Burst b, Exception e) {
@@ -992,7 +1017,8 @@ public final class CameraController {
                 || !RawPolicy.allows(context, RawPolicy.lens(info.id, lastPhysical))) {
             return 0;
         }
-        int n = seenIso <= 125 ? 7 : (seenIso <= 500 ? 9 : (seenIso <= 1600 ? 12 : 15));
+        // Beyond ten, waiting costs more than another frame adds; the night network does the rest.
+        int n = seenIso <= 125 ? 6 : (seenIso <= 500 ? 8 : 10);
         long each = Math.max(33_000_000L, Math.max(seenExposure, seenFrameTime));
         n = (int) Math.min(n, Math.max(4, RAW_BURST_NS / each));
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
@@ -1008,7 +1034,7 @@ public final class CameraController {
     }
 
     private int longFrames() {
-        return seenIso <= 500 ? 2 : 3;
+        return 2;
     }
 
     /** RAW frames in three exposures, with a few ordinary ones of the same moment alongside. */
@@ -1018,7 +1044,7 @@ public final class CameraController {
         }
         final Burst b = newBurst(false);
         b.raw = new RawBurst(info.id, chars, rawSize);
-        b.raw.lens = RawPolicy.lens(info.id, lastPhysical);
+        b.raw.lens = b.lens;
         try {
             List<CaptureRequest> requests = new ArrayList<>();
             int spares = hasFrames() ? SPARE_FRAMES : 1;
@@ -1050,6 +1076,7 @@ public final class CameraController {
                 }
             }
             b.raw.expected = requests.size();
+            b.raw.asked = requests.size();
             send(b, requests, RAW_TIMEOUT_MS);
         } catch (CameraAccessException | RuntimeException e) {
             RawPolicy.failed(context, b.raw.lens, "not accepted: " + e.getMessage(), false);
@@ -1178,8 +1205,12 @@ public final class CameraController {
                     }
                     Burst.Tag tag = Burst.Tag.of(request);
                     Long at = result.get(CaptureResult.SENSOR_TIMESTAMP);
-                    if (burst.raw != null && tag.raw && at != null) {
-                        burst.raw.results.put(at, result);
+                    news = SystemClock.uptimeMillis();
+                    if (burst.raw != null && tag.raw) {
+                        burst.raw.reported++;
+                        if (at != null) {
+                            burst.raw.results.put(at, result);
+                        }
                     }
                     if (!Burst.NORMAL.equals(tag.kind)) {
                         checkBurst();
@@ -1205,6 +1236,7 @@ public final class CameraController {
                         burst.expected -= tag.photo ? 1 : 0;
                         if (burst.raw != null && tag.raw) {
                             burst.raw.expected--;
+                            burst.raw.reported++;
                         }
                         checkBurst();
                     }
@@ -1245,6 +1277,7 @@ public final class CameraController {
     private void deliverBurst() {
         Burst b = burst;
         burst = null;
+        b.took = SystemClock.uptimeMillis() - burstStarted;
         b.settle();
         if (b.normalCount() > 0 || b.jpeg != null) {
             callback.onBurst(b);

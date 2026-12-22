@@ -39,7 +39,8 @@ jobs:
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" > /dev/null
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" \
+            "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
           ./gradlew --no-daemon assembleRelease
           python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
 

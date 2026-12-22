@@ -13,10 +13,18 @@ public final class ZoomPlan {
     private static final float SLACK = 0.96f;
 
     private final Map<String, Float> starts = new LinkedHashMap<>();
+    /** Where a camera begins to serve, if it can zoom out from its start. */
+    private final Map<String, Float> widest = new LinkedHashMap<>();
 
     /** @param start magnification of this camera at its own zoom of 1, compared with the main one */
     public void add(String cameraId, float start) {
+        add(cameraId, start, start);
+    }
+
+    /** @param from smallest magnification it can show, below its start if it can zoom out */
+    public void add(String cameraId, float from, float start) {
         starts.put(cameraId, start);
+        widest.put(cameraId, from);
     }
 
     /** Magnification of a camera at its own zoom of 1. */
@@ -28,9 +36,9 @@ public final class ZoomPlan {
     /** The camera for a magnification, given the one in use. */
     public String cameraFor(float factor, String current) {
         String best = null;
-        for (Map.Entry<String, Float> e : starts.entrySet()) {
-            float s = e.getValue();
-            if (s <= factor * 1.001f && (best == null || s > startOf(best))) {
+        for (Map.Entry<String, Float> e : widest.entrySet()) {
+            if (e.getValue() <= factor * 1.001f
+                    && (best == null || startOf(e.getKey()) > startOf(best))) {
                 best = e.getKey();
             }
         }

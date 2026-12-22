@@ -123,7 +123,8 @@ fi
 
 adb shell am force-stop "$PKG"
 echo "--- engine speed, fresh install"
-BENCH="CLASSPATH=\$(pm path $PKG | cut -d: -f2) app_process / $PKG.photo.Benchmark"
+BENCH="APK=\$(pm path $PKG | cut -d: -f2); CLASSPATH=\$APK app_process \
+  -Ddarkroom.engine=\$APK!/lib/\$(getprop ro.product.cpu.abi)/libengine.so / $PKG.photo.Benchmark"
 adb shell "$BENCH"
 echo "--- engine speed, compiled ahead"
 adb shell cmd package compile -m speed -f "$PKG"
@@ -134,6 +135,7 @@ grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tai
 if grep -q "FATAL EXCEPTION" "$OUT/log.txt" && grep -A3 "FATAL EXCEPTION" "$OUT/log.txt" | grep -q "$PKG"; then
   fail "the app crashed"
 fi
+grep -q "fast engine" "$OUT/log.txt" || fail "the native engine is not in use"
 if [ "${EXPECT_DARK:-0}" = 1 ]; then
   grep -qE "[1-3] of 3 dark frames used" "$OUT/log.txt" \
     || fail "the darker frames were not recognised or not used"

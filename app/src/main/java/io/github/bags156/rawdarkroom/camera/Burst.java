@@ -94,6 +94,10 @@ public final class Burst {
     float aperture;
     boolean flash;
     String cameraId = "";
+    /** Which lens it was, for {@link RawPolicy}. */
+    String lens = "";
+    /** How long it took from the press until everything was in, in ms. */
+    long took;
     float zoom = 1f;
 
     Burst(int width, int height, int rotation, long time) {
@@ -260,10 +264,27 @@ public final class Burst {
         if (exposureNs <= 0 || iso <= 0 || flash) {
             return 0f;
         }
-        double f = aperture > 0.5f ? aperture : 1.8;
-        double ev = Math.log(f * f * 1e9 / exposureNs * 100.0 / iso) / Math.log(2);
-        double t = Math.max(0, Math.min(1, (5.5 - ev) / 4.0));
+        double t = Math.max(0, Math.min(1, (5.5 - brightness()) / 4.0));
         return (float) (t * t * (3 - 2 * t));
+    }
+
+    /** Whether it was lamp light rather than daylight, 0 to 1, by the light the camera needed. */
+    float dim() {
+        if (exposureNs <= 0 || iso <= 0 || flash) {
+            return 0f;
+        }
+        return (float) Math.max(0, Math.min(1, (9 - brightness()) / 3));
+    }
+
+    /** Brightness of the scene as photographers count it: 15 in sunlight, 5 in a living room. */
+    private double brightness() {
+        double f = aperture > 0.5f ? aperture : 1.8;
+        return Math.log(f * f * 1e9 / exposureNs * 100.0 / iso) / Math.log(2);
+    }
+
+    /** Coloured specks to expect in ordinary frames, by how far the sensor was turned up. */
+    float specks() {
+        return flash ? 0f : (float) Math.max(0, Math.min(1, Math.log(iso / 300.0) / Math.log(5)));
     }
 
     /** Frees one frame's memory as soon as it has been used. */
