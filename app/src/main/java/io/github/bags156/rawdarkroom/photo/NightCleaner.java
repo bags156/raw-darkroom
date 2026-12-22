@@ -3,6 +3,7 @@ package io.github.bags156.rawdarkroom.photo;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Removes noise from merged night bursts with a small neural network, trained for this app on
@@ -117,8 +118,11 @@ public final class NightCleaner {
         final short[] cb = new short[m.cb.length];
         final short[] cr = new short[m.cr.length];
         final float amount = MOST_REMOVED * strength;
-        rows.each(cols * lines, 4, (from, to) -> {
-            Tile t = new Tile();
+        // One tile's memory per core, about 20 MB, used again and again.
+        final ConcurrentLinkedQueue<Tile> spare = new ConcurrentLinkedQueue<>();
+        rows.each(cols * lines, 2, (from, to) -> {
+            Tile kept = spare.poll();
+            Tile t = kept != null ? kept : new Tile();
             for (int i = from; i < to; i++) {
                 int x0 = (i % cols) * coreW;
                 int y0 = (i / cols) * coreH;
@@ -127,6 +131,7 @@ public final class NightCleaner {
                 t.store(m, y, cb, cr, x0, y0, Math.min(cw, x0 + coreW), Math.min(ch, y0 + coreH),
                         cw, amount);
             }
+            spare.add(t);
         });
         System.arraycopy(y, 0, m.y, 0, y.length);
         System.arraycopy(cb, 0, m.cb, 0, cb.length);

@@ -83,7 +83,12 @@ public final class Benchmark {
             long t0 = System.nanoTime();
             Merged m = RawMerger.merge(info, frames, 0, RawView.whole(info), rows).merged;
             long t1 = System.nanoTime();
-            NightCleaner.get().clean(m, 1f, rows);
+            try {
+                NightCleaner.get().clean(m, 1f, rows);
+            } catch (OutOfMemoryError e) {
+                // Outside the app there is less memory; the app itself carries on without cleaning.
+                System.out.println("not enough memory for night cleaning here");
+            }
             long t2 = System.nanoTime();
             Finisher.finish(m, Style.camera(NaturalLook.Source.RAW, true, 1f), rows,
                     (argb, y, count) -> { });
