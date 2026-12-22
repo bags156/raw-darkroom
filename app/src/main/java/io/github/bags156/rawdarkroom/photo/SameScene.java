@@ -23,6 +23,23 @@ public final class SameScene {
             v = stamp(m, COLS, ROWS);
             middle = m.middle();
         }
+
+        /** A camera frame as it came; quick, because it looks at few of its pixels. */
+        public Stamp(Frame f) {
+            this(stamp(f));
+        }
+
+        Stamp(float[][] v) {
+            this.v = v;
+            float[] s = v[0].clone();
+            Arrays.sort(s);
+            middle = s[s.length / 2];
+        }
+
+        /** The same with the two colour channels exchanged. */
+        public Stamp exchanged() {
+            return new Stamp(new float[][] {v[0], v[2], v[1]});
+        }
     }
 
     /**
@@ -64,12 +81,69 @@ public final class SameScene {
         if (colour > 0.22) {
             return String.format(Locale.US, "different colours (off by %.2f)", colour);
         }
+        double follows = follows(a, b);
+        if (follows < 0.4) {
+            return String.format(Locale.US, "colours that do not follow the phone's (%.2f)", follows);
+        }
         // Only a picture with some colour in it can tell pale from right.
         if (n >= 40 && wanted / n > 0.01 && vivid < 0.5 * wanted) {
             return String.format(Locale.US, "pale colours (%.0f%% of the phone's)",
                     100 * vivid / wanted);
         }
         return null;
+    }
+
+    /** How alike the brightness of two pictures is, whatever their contrast: 1 for the same. */
+    static double alike(Stamp a, Stamp b) {
+        return correlation(rank(a.v[0]), rank(b.v[0]));
+    }
+
+    /**
+     * Whether what is reddish in one picture is reddish in the other, and so on: 1 for exactly,
+     * below 0 for the opposite, NaN if the second picture has no colours to compare.
+     */
+    public static double follows(Merged ours, Stamp phone) {
+        return follows(stamp(ours, COLS, ROWS), phone.v);
+    }
+
+    static double follows(Stamp ours, Stamp theirs) {
+        return follows(ours.v, theirs.v);
+    }
+
+    private static double follows(float[][] a, float[][] b) {
+        double both = 0;
+        double ours = 0;
+        double theirs = 0;
+        int n = 0;
+        for (int c = 1; c < 3; c++) {
+            double ma = 0;
+            double mb = 0;
+            n = 0;
+            for (int round = 0; round < 2; round++) {
+                for (int i = 0; i < b[0].length; i++) {
+                    if (b[0][i] < 25 || b[0][i] > 240 || a[0][i] < 4) {
+                        continue;
+                    }
+                    double x = a[c][i] / a[0][i];
+                    double y = b[c][i] / b[0][i];
+                    if (round == 0) {
+                        ma += x;
+                        mb += y;
+                        n++;
+                    } else {
+                        both += (x - ma) * (y - mb);
+                        ours += (x - ma) * (x - ma);
+                        theirs += (y - mb) * (y - mb);
+                    }
+                }
+                if (round == 0) {
+                    ma /= Math.max(1, n);
+                    mb /= Math.max(1, n);
+                }
+            }
+        }
+        return n < 40 || Math.sqrt(theirs / n) < 0.025 ? Double.NaN
+                : both / Math.sqrt(ours * theirs + 1e-12);
     }
 
     private static float[][] stamp(Merged m, int cols, int rows) {
@@ -95,6 +169,34 @@ public final class SameScene {
                 out[0][k] = (float) (y * s);
                 out[1][k] = (float) (u * s);
                 out[2][k] = (float) (v * s);
+            }
+        }
+        return out;
+    }
+
+    private static float[][] stamp(Frame f) {
+        float[][] out = new float[3][COLS * ROWS];
+        int cw = f.width / 2;
+        int ch = f.height / 2;
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < COLS; c++) {
+                long y = 0;
+                long u = 0;
+                long v = 0;
+                int n = 0;
+                for (int j = ch * r / ROWS; j < ch * (r + 1) / ROWS; j += 5) {
+                    for (int i = cw * c / COLS; i < cw * (c + 1) / COLS; i += 5) {
+                        y += f.y[2 * j * f.width + 2 * i] & 0xFF;
+                        u += f.cb[j * cw + i] & 0xFF;
+                        v += f.cr[j * cw + i] & 0xFF;
+                        n++;
+                    }
+                }
+                int k = r * COLS + c;
+                float s = 1f / Math.max(1, n);
+                out[0][k] = y * s;
+                out[1][k] = u * s - 128;
+                out[2][k] = v * s - 128;
             }
         }
         return out;

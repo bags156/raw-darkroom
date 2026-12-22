@@ -8,6 +8,7 @@ import android.os.SharedMemory;
 import android.system.ErrnoException;
 
 import io.github.bags156.rawdarkroom.photo.Frame;
+import io.github.bags156.rawdarkroom.photo.Glimpse;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -75,6 +76,12 @@ public final class Burst {
 
     /** The same moment as RAW frames, or null if this camera has none. */
     RawBurst raw;
+    /** What the viewfinder showed when the shutter was pressed, or null. */
+    Glimpse glimpse;
+    /** This camera delivers the two colour channels of its ordinary frames the wrong way round. */
+    boolean exchanged;
+    /** A mistake to make on purpose, for the emulator test; "" outside it. */
+    String fault = "";
     /** The phone's own photo, for cameras that offer RAW but no frames next to it. */
     byte[] jpeg;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame as the sensor sees it. */
@@ -242,8 +249,9 @@ public final class Burst {
         ByteBuffer in = shot.pixels.duplicate();
         in.position(0);
         in.get(f.y);
-        in.get(f.cb);
-        in.get(f.cr);
+        boolean swap = exchanged != fault.equals("frames");
+        in.get(swap ? f.cr : f.cb);
+        in.get(swap ? f.cb : f.cr);
         return f;
     }
 

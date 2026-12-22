@@ -81,7 +81,7 @@ public final class LightColour {
         return Math.max(-MOST, Math.min(MOST, v));
     }
 
-    private static double linear(double v) {
+    static double linear(double v) {
         double s = Math.max(1, Math.min(255, v)) / 255;
         return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
     }

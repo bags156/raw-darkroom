@@ -35,6 +35,7 @@ import android.widget.TextView;
 import io.github.bags156.rawdarkroom.HomeActivity;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.core.Lut3D;
+import io.github.bags156.rawdarkroom.photo.Glimpse;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.util.ArrayList;
@@ -95,6 +96,8 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     private int deviceOrientation;
     private float controlsRotation;
     private Uri lastPhoto;
+    /** What the viewfinder showed at the last press of the shutter. */
+    private volatile Glimpse pressed;
 
     // ------------------------------------------------------------------------------- Layout
 
@@ -463,6 +466,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     @Override
     public void onBurst(Burst burst) {
         // Camera thread.
+        burst.glimpse = pressed;
         CaptureSaver.save(this, burst, look, AutoSettings.strength(this));
     }
 
@@ -480,6 +484,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
             showMessage("Still finishing your last photos…", 1500);
             return;
         }
+        pressed = renderer.glimpse();
         controller.capture(deviceOrientation);
         sound.play(MediaActionSound.SHUTTER_CLICK);
         overlay.blink();

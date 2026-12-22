@@ -33,6 +33,31 @@ for path in photos:
     if not detail.get(0x9003):
         print("FAIL: no capture time")
         bad = 1
+
+
+def tints(path):
+    """How far each cell of a photo leans to red and to blue."""
+    small = Image.open(path).convert("RGB").resize((24, 32), Image.BOX).convert("YCbCr")
+    cells = [p for p in small.getdata()]
+    out = []
+    for c in (1, 2):
+        values = [p[c] / max(20, p[0]) for p in cells]
+        middle = sum(values) / len(values)
+        out += [v - middle for v in values]
+    return out
+
+
+# With mistakes made on purpose, colours must still be those of the first photo.
+first = os.path.join(folder, "back.jpg")
+for path in sorted(glob.glob(os.path.join(folder, "back-fault-*.jpg"))):
+    if os.path.exists(first):
+        a, b = tints(first), tints(path)
+        both = sum(x * y for x, y in zip(a, b))
+        size = (sum(x * x for x in a) * sum(y * y for y in b)) ** 0.5
+        print(os.path.basename(path), "colours follow the first photo: %.2f" % (both / (size + 1e-9)))
+        if both < 0.5 * size:
+            print("FAIL: red and blue have changed places")
+            bad = 1
 for path in photos + sorted(glob.glob(os.path.join(folder, "*.png"))):
     try:
         im = Image.open(path).convert("RGB")

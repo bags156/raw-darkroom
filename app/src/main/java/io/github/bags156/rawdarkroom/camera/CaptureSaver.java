@@ -58,6 +58,11 @@ public final class CaptureSaver {
     public static final String CAMERA_PATH = Environment.DIRECTORY_DCIM + "/Camera";
     /** What happened to the last photo, for the lens test. */
     static final String KEY_LAST_REPORT = "camera_last_report";
+    /**
+     * Only for tools/camera-test.sh: "frames" or "raw" makes this app misread red and blue there,
+     * to see that it notices.
+     */
+    private static final String KEY_TEST_FAULT = "test_fault";
     /** Photos that may wait their turn. Each holds a few hundred megabytes. */
     static final int MAX_PENDING = 3;
 
@@ -214,18 +219,20 @@ public final class CaptureSaver {
         long started = SystemClock.elapsedRealtime();
         Style style = style(look, strength);
         Bitmap photo = null;
-        String how = "";
+        String how = checkColours(app, burst);
         if (burst.raw != null) {
             try {
                 Developed d = develop(app, burst, look, strength, started);
                 photo = d.photo;
-                how = d.how;
+                how += d.how;
                 RawPolicy.worked(app, burst.raw.lens);
             } catch (RawSetup.Unusable | RuntimeException | OutOfMemoryError e) {
                 // The ordinary frames of the same moment are still there.
                 Log.w(TAG, "RAW not used", e);
-                RawPolicy.failed(app, burst.raw.lens, reason(e), false);
-                how = "RAW not used: " + reason(e) + "\n";
+                if (!(e instanceof RawSetup.Unusable) || !((RawSetup.Unusable) e).undecided) {
+                    RawPolicy.failed(app, burst.raw.lens, reason(e), false);
+                }
+                how += "RAW not used: " + reason(e) + "\n";
             }
         }
         try {
@@ -243,7 +250,7 @@ public final class CaptureSaver {
             // Never lose the photo: save the best frame with the colour look alone.
             Log.e(TAG, "full processing failed", e);
             photo = plain(burst, usual(style));
-            how = "Saved a single frame: " + reason(e);
+            how += "Saved a single frame: " + reason(e);
         }
         try {
             final Bitmap b = photo;
@@ -255,6 +262,39 @@ public final class CaptureSaver {
         } finally {
             photo.recycle();
         }
+    }
+
+    /**
+     * Makes sure that red and blue are where they belong in the ordinary frames, which everything
+     * else is judged by: they must look like the viewfinder did.
+     *
+     * @return a line for the report
+     */
+    private static String checkColours(Context app, Burst burst) {
+        if (burst.jpeg != null || burst.shots.isEmpty()) {
+            return "";
+        }
+        burst.fault = AutoSettings.prefs(app).getString(KEY_TEST_FAULT, "");
+        Boolean exchanged = null;
+        if (burst.glimpse != null) {
+            Burst.Shot reference = burst.reference();
+            try {
+                exchanged = burst.glimpse.exchanged(new SameScene.Stamp(
+                        burst.load(reference != null ? reference : burst.shots.get(0), null)));
+            } catch (RuntimeException | OutOfMemoryError e) {
+                Log.w(TAG, "colours not checked", e); // The photo matters more.
+            }
+        }
+        String by = "checked with the viewfinder";
+        if (exchanged == null) {
+            exchanged = RawPolicy.exchanged(app, burst.cameraId);
+            by = "as before; the viewfinder could not tell";
+        } else {
+            RawPolicy.setExchanged(app, burst.cameraId, exchanged);
+        }
+        burst.exchanged = exchanged;
+        return (exchanged ? "Red and blue were exchanged in the ordinary frames, put right ("
+                : "Red and blue are in place in the ordinary frames (") + by + ")\n";
     }
 
     private static final class Developed {
@@ -271,10 +311,7 @@ public final class CaptureSaver {
         int reference = RawMerger.sharpest(setup.info, setup.frames);
         RawMerger.Outcome o = RawMerger.merge(setup.info, setup.frames, reference, setup.view, ROWS);
         long mergedAt = SystemClock.elapsedRealtime();
-        String mismatch = SameScene.mismatch(o.merged, phone);
-        if (mismatch != null) {
-            throw new RawSetup.Unusable(mismatch + "; " + setup.notes);
-        }
+        setup.check(app, burst, o.merged, phone);
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
         style.expected = phone.middle;
         float dirt = NightCleaner.need(o.merged);
