@@ -96,6 +96,8 @@ EXPORT(jlong, burst)(JNIEnv *env, jclass, jintArray ints, jfloatArray numbers, j
         frame.exposure = f[n++];
         frame.shot = f[n++];
         frame.read = f[n++];
+        for (float &v : frame.match) v = f[n++];
+        for (float &v : frame.zero) v = f[n++];
         jobject m = env->GetObjectArrayElement(memory, k);
         frame.px = static_cast<const uint16_t *>(env->GetDirectBufferAddress(m));
         const bool enough = env->GetDirectBufferCapacity(m) >= jlong(2) * b->stride * b->height;

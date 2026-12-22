@@ -244,7 +244,8 @@ public final class CaptureSaver {
                 long mergedAt = SystemClock.elapsedRealtime();
                 Finisher.Result[] result = new Finisher.Result[1];
                 style.night = burst.night();
-                style.expectLampLight(burst.dim());
+                style.dim = burst.dim();
+                style.whiteBalance = burst.whiteBalance;
                 style.expectSpecks(burst.specks());
                 style.faces = burst.faces;
                 photo = finish(merged, style, burst.rotation, result);
@@ -333,7 +334,8 @@ public final class CaptureSaver {
             }
         }
         style.night = burst.night();
-        style.expectLampLight(burst.dim());
+        style.dim = burst.dim();
+        style.whiteBalance = burst.whiteBalance;
         style.faces = burst.faces;
         Finisher.Result[] result = new Finisher.Result[1];
         Developed d = new Developed();
@@ -346,11 +348,13 @@ public final class CaptureSaver {
         Finisher.Result r = result[0];
         d.how = String.format(Locale.US, "RAW burst: %d×%d, camera %s at %.2f×, ISO %d, %s s\n"
                         + "%d normal, %d short, %d long frames; %.0f%% agreed\n"
+                        + "Dark frames ×%.2f, long ×%.2f of what was reported; lamp light %.0f%% (%.2f)\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, night %.1f, faces %d, HDR %s\n"
                         + "Merge %d ms, night cleaning %d ms (%.0f%%), finish %d ms, memory %d of %d MB\n"
                         + "%s, noise ×%.1f",
                 o.merged.width, o.merged.height, burst.raw.lens, burst.zoom, burst.iso,
                 shutter(burst.exposureNs), kinds[0], kinds[1], kinds[2], 100 * o.agreement,
+                o.darkMatch, o.longMatch, 100 * r.lampLight, burst.whiteBalance,
                 r.noise, r.exposureStops, r.shadowLift, style.night, burst.faces.length,
                 r.gainMap != null ? "yes" : "no", mergedAt - started, cleaned, 100 * dirt,
                 done - mergedAt - cleaned,

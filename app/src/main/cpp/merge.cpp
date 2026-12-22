@@ -116,8 +116,8 @@ Strip strip(const Burst &b, int k, int h0, int h1, int left, int right, Scratch 
         const int cell = ((top + r) & 1) << 1;
         const uint16_t *__restrict in = f.px + size_t(top + r) * b.stride;
         for (int odd = 0; odd < 2; odd++) {
-            const float zero = b.black[cell + odd];
-            const float scale = 1.f / ((b.white - zero) * f.exposure);
+            const float zero = b.black[cell + odd] + f.zero[cell + odd];
+            const float scale = f.match[cell + odd] / ((b.white - b.black[cell + odd]) * f.exposure);
             float *__restrict o = v + size_t(r) * w + odd * cw;
             for (int x = left; x < right; x++) o[x] = (float(in[2 * x + odd]) - zero) * scale;
         }

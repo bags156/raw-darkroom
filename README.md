@@ -69,7 +69,9 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    the frames are combined without guessing the missing colours of each pixel first: hand shake
    moves every colour over every spot, so the burst fills them in. Each reading counts by how much
    light it caught, and readings that disagree with the sharpest frame by more than noise are left
-   out, so moving things leave no ghosts.
+   out, so moving things leave no ghosts. How bright the darker and longer frames really
+   are is measured from the pictures, because phones do not always expose by exactly what they
+   report, and a few per cent leave pink streaks on bright white edges.
 3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
    lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
    give, are recognised and replaced; how much the corners darken is worked out from the phone's own

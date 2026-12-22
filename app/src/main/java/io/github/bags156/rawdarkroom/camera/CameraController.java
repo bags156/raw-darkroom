@@ -18,6 +18,7 @@ import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.Face;
 import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.RggbChannelVector;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
@@ -1219,6 +1220,11 @@ public final class CameraController {
                     Long time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
                     Integer iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
                     Integer boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+                    RggbChannelVector gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS);
+                    if (gains != null && gains.getRed() > 0.1f && gains.getBlue() > 0.1f
+                            && gains.getRed() + gains.getBlue() > 2.1f) {
+                        burst.whiteBalance = gains.getRed() / gains.getBlue();
+                    }
                     Float focal = result.get(CaptureResult.LENS_FOCAL_LENGTH);
                     Float aperture = result.get(CaptureResult.LENS_APERTURE);
                     burst.exposureNs = time == null ? burst.exposureNs : time;

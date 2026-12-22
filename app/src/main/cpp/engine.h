@@ -7,6 +7,8 @@ struct Burst {
     struct Frame {
         const uint16_t *px = nullptr;
         float exposure = 1, shot = 0, read = 0;
+        /** Fine corrections per place in the 2x2 cell; see FrameMatch.java. */
+        float match[4] = {1, 1, 1, 1}, zero[4] = {};
         /** Movement grid as in RawFlow; empty for the reference. */
         std::vector<float> dx, dy;
     };

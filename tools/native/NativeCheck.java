@@ -121,7 +121,7 @@ public final class NativeCheck {
                 if (Math.hypot(x - w * 0.3 - moved, y - h * 0.6) < h * 0.06) {
                     s = c == 0 ? 0.3 : 0.05;
                 }
-                s *= exposure;
+                s *= exposure < 1 ? 0.92 * exposure : exposure; // Darker than it will claim.
                 s += random.nextGaussian() * Math.sqrt(6e-4 * s + 2e-5);
                 if (random.nextInt(200000) == 0) {
                     s = 0.9;

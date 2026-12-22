@@ -20,6 +20,9 @@ public final class RawFrame {
      */
     final float shot;
     final float read;
+    /** Fine corrections per place in the 2x2 cell: a factor, and what to add to black. */
+    final float[] match;
+    final float[] zero;
 
     public RawFrame(Rows16 data, float exposure, float shot, float read) {
         this(data, null, exposure, shot, read);
@@ -32,6 +35,19 @@ public final class RawFrame {
         this.exposure = exposure;
         this.shot = Math.max(1e-7f, shot);
         this.read = Math.max(1e-9f, read);
+        match = new float[] {1f, 1f, 1f, 1f};
+        zero = new float[4];
+    }
+
+    /** The same frame with its measured brightness; see {@link FrameMatch}. */
+    RawFrame(RawFrame f, float exposure, float[] match, float[] zero) {
+        data = f.data;
+        memory = f.memory;
+        this.exposure = exposure;
+        shot = f.shot;
+        read = f.read;
+        this.match = match;
+        this.zero = zero;
     }
 
     public boolean isShort() {

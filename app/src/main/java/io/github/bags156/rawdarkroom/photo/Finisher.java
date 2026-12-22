@@ -38,6 +38,8 @@ public final class Finisher {
         public float white;
         public float black;
         public float noise;
+        /** How much the light looked like that of lamps, 0 to 1. */
+        public float lampLight;
         /** What the colour look was set for, or null without one. */
         public Scene scene;
     }
@@ -631,34 +633,84 @@ public final class Finisher {
      * photo of the same room, its red was 1.05 and its blue 1.12 times ours, against green.
      */
     private void findLight() {
-        double red = 0;
-        double green = 0;
-        double blue = 0;
+        if (style.dim <= 0f) {
+            return;
+        }
         int step = Math.max(1, ch / 150);
+        int most = (ch / step + 1) * (cw / step + 1);
+        float[] light = new float[most];
+        float[] red = new float[most];
+        float[] blue = new float[most];
+        int n = 0;
+        double reds = 0;
+        double blues = 0;
         for (int r = step / 2; r < ch; r += step) {
             for (int x = step / 2; x < cw; x += step) {
                 float y = m.y[2 * r * w + 2 * x] * (1f / Merged.SCALE);
-                if (y < 30f || y > 225f) {
+                if (y < 30f || y > 235f) {
                     continue;
                 }
                 float b = cb[r * cw + x] * (1f / Merged.SCALE);
                 float d = cr[r * cw + x] * (1f / Merged.SCALE);
-                double g = Math.max(1e-3, Curves.linear(y - 0.344136f * b - 0.714136f * d));
+                float g = Math.max(1e-3f, Curves.linear(y - 0.344136f * b - 0.714136f * d));
                 // Every spot counts alike, bright or dark.
-                red += Curves.linear(y + 1.402f * d) / g;
-                blue += Curves.linear(y + 1.772f * b) / g;
-                green++;
+                light[n] = y;
+                red[n] = Curves.linear(y + 1.402f * d) / g;
+                blue[n] = Curves.linear(y + 1.772f * b) / g;
+                reds += red[n];
+                blues += blue[n];
+                n++;
             }
         }
-        if (green < 100 || style.dim <= 0f) {
+        if (n < 100) {
             return;
         }
-        float yellow = 1f - NaturalLook.step(0.55f, 0.85f, (float) (blue / green));
-        float warm = NaturalLook.step(1.02f, 1.2f, (float) (red / green));
-        float k = style.dim * yellow * warm;
+        // Everything together is yellowish in lamp light, but in a room full of wood it always is.
+        // So the whitest of the bright things have to be yellowish too.
+        float k = style.dim * (1f - NaturalLook.step(0.55f, 0.85f, (float) (blues / n)))
+                * NaturalLook.step(1.02f, 1.2f, (float) (reds / n))
+                * (1f - NaturalLook.step(0.78f, 0.92f, whitest(light, red, blue, n)));
+        if (style.whiteBalance > 0f) {
+            // And the camera itself has to have turned blue up a lot more than red.
+            k *= 1f - NaturalLook.step(0.6f, 0.95f, style.whiteBalance);
+        }
+        result.lampLight = k;
+        style.calm(k);
         lamp[0] = 1f + 0.015f * k;
         lamp[1] = 1f - 0.022f * k;
         lamp[2] = 1f + 0.075f * k;
+    }
+
+    /** Blue against green in the least coloured third of the brighter half of the picture. */
+    private static float whitest(float[] light, float[] red, float[] blue, int n) {
+        float[] sorted = Arrays.copyOf(light, n);
+        Arrays.sort(sorted);
+        float bright = sorted[n / 2];
+        float[] colour = new float[n];
+        int c = 0;
+        for (int i = 0; i < n; i++) {
+            if (light[i] >= bright) {
+                colour[c++] = colourOf(red[i], blue[i]);
+            }
+        }
+        float[] order = Arrays.copyOf(colour, c);
+        Arrays.sort(order);
+        float limit = order[c / 3];
+        float[] found = new float[n];
+        int f = 0;
+        for (int i = 0; i < n; i++) {
+            if (light[i] >= bright && colourOf(red[i], blue[i]) <= limit) {
+                found[f++] = blue[i];
+            }
+        }
+        found = Arrays.copyOf(found, f);
+        Arrays.sort(found);
+        return found[f / 2];
+    }
+
+    private static float colourOf(float red, float blue) {
+        return (float) (Math.abs(Math.log(Math.max(0.01f, red)))
+                + Math.abs(Math.log(Math.max(0.01f, blue))));
     }
 
     // --------------------------------------------------------------------------------- Tone
@@ -724,7 +776,7 @@ public final class Finisher {
             // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
             // where its picture is blown out, ours need not follow.
             // In lamp light it knows best how dark a room should look.
-            middle += (0.6 + 0.35 * style.dim) * (Math.max(40, Math.min(200, style.expected)) - middle);
+            middle += (0.6 + 0.35 * result.lampLight) * (Math.max(40, Math.min(200, style.expected)) - middle);
             double like = style.toneMatch * (stopsOf(middle) - centre);
             double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
             ev = Math.min(like, most);
@@ -758,7 +810,7 @@ public final class Finisher {
             scene.range = percentile(sorted, 0.95) - Math.max(-10f, percentile(sorted, 0.08));
             scene.colourfulness = colourfulness();
             scene.night = style.night;
-            scene.dim = style.dim;
+            scene.lamp = result.lampLight;
             scene.faces = faceShare;
             look = style.look.forScene(scene);
             result.scene = scene;
