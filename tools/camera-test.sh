@@ -93,6 +93,7 @@ adb shell "$BENCH"
 echo "--- engine speed, compiled ahead"
 adb shell cmd package compile -m speed -f "$PKG"
 adb shell "$BENCH"
+adb shell "CLASSPATH=\$(pm path $PKG | cut -d: -f2) app_process / $PKG.photo.TempBench"
 adb logcat -d > "$OUT/log.txt"
 echo "--- app log"
 grep -E "CaptureSaver|PreviewRenderer|AndroidRuntime|FATAL" "$OUT/log.txt" | tail -60
