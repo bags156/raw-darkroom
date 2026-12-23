@@ -30,7 +30,7 @@ import io.github.bags156.rawdarkroom.photo.Words;
  */
 public final class Finder {
 
-    private static final int MAGIC = 0x52444631; // "RDF1"
+    private static final int MAGIC = 0x52444632; // "RDF2"
     private static final int MARK = 512;
 
     /** Below this, the best photo does not really fit the words. */
@@ -74,6 +74,7 @@ public final class Finder {
         float lat = Float.NaN;
         float lon = Float.NaN;
         int town = -2;
+        int day = Integer.MIN_VALUE;
     }
 
     private final Map<Long, Entry> entries = new HashMap<>();
@@ -99,8 +100,10 @@ public final class Finder {
     /**
      * @param mark the photo's fingerprint, or null if it cannot be read
      * @param lat  where it was taken, or NaN
+     * @param day  the day it says it was taken, counted from 1970, or {@link Integer#MIN_VALUE}
      */
-    public synchronized void add(long id, long changed, float[] mark, float lat, float lon) {
+    public synchronized void add(long id, long changed, float[] mark, float lat, float lon,
+            int day) {
         Entry e = new Entry();
         e.changed = changed;
         if (mark != null) {
@@ -116,6 +119,7 @@ public final class Finder {
         }
         e.lat = lat;
         e.lon = lon;
+        e.day = day;
         entries.put(id, e);
     }
 
@@ -145,6 +149,7 @@ public final class Finder {
                 e.changed = d.readLong();
                 e.lat = d.readFloat();
                 e.lon = d.readFloat();
+                e.day = d.readInt();
                 if (d.readBoolean()) {
                     e.mark = new byte[MARK];
                     d.readFully(e.mark);
@@ -178,6 +183,7 @@ public final class Finder {
                 d.writeLong(e.changed);
                 d.writeFloat(e.lat);
                 d.writeFloat(e.lon);
+                d.writeInt(e.day);
                 d.writeBoolean(e.mark != null);
                 if (e.mark != null) {
                     d.write(e.mark);
@@ -220,7 +226,11 @@ public final class Finder {
         if (when != null) {
             result.date = when.said;
             ZoneId zone = ZoneId.systemDefault();
-            left.removeIf(p -> !when.has(Instant.ofEpochMilli(p.taken()).atZone(zone).toLocalDate()));
+            left.removeIf(p -> {
+                Entry e = entry(p.id());
+                return !when.has(e != null && e.day != Integer.MIN_VALUE ? LocalDate.ofEpochDay(e.day)
+                        : Instant.ofEpochMilli(p.taken()).atZone(zone).toLocalDate());
+            });
         }
         place(words, left, result);
         strip(words);
@@ -395,7 +405,8 @@ public final class Finder {
                 }
             }
         }
-        List<String> out = largest(places, 2, 3);
+        int least = photos.size() < 100 ? 1 : 3;
+        List<String> out = largest(places, least, 3);
         // Each photo speaks for the thing it shows most clearly.
         float[] clearest = new float[photos.size()];
         String[] shows = new String[photos.size()];
@@ -415,7 +426,7 @@ public final class Finder {
                 things.merge(s, 1, Integer::sum);
             }
         }
-        out.addAll(largest(things, 2, most - out.size()));
+        out.addAll(largest(things, least, most - out.size()));
         return out;
     }
 

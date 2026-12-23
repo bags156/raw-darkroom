@@ -5,6 +5,8 @@ a photo; the app says what it sees, compares it with a library of 25,000 photos 
 offers the looks they gave to photos like it, worked out for yours. The best match is chosen already.
 
 - **Your photos in a grid.** Tap one, choose a look, save. A slider makes the look weaker or stronger.
+- **Search them** by what is in them, where and when: `dog`, `orange chair`, `Edinburgh`, `last summer`,
+  `dog in Edinburgh 2025`.
 - **It learns your taste.** Looks you save come sooner the next time.
 - **New photos automatically.** If you like, every photo you take with your camera gets an edited copy
   in its best match a few seconds later.
@@ -16,11 +18,29 @@ libraries.
 
 This is an independent project, not affiliated with Hasselblad or OnePlus. What the app sees in a
 photo builds on [TinyCLIP](https://github.com/wkcn/TinyCLIP) (Microsoft, MIT License); how it edits
-was learned for this app, see `tools/learn`.
+was learned for this app, see `tools/learn`. Place names: [GeoNames](https://www.geonames.org), CC BY 4.0.
 
 Up to version 0.9 this was a camera app with an engine of its own for RAW bursts. The phone's camera
 turned out to be the better camera, so version 1.0 is an editor only. The camera is still there at
 the tag [v0.9.1](https://github.com/bags156/raw-darkroom/tree/v0.9.1).
+
+## Searching
+
+The field above the photos searches as you type; the best match comes first.
+
+- **What is in them**: `dog`, `christmas lights`, `woman with a dog`, `power lines`. Any English words
+  work, there is no fixed list.
+- **Where**: a town, state or country, for photos that carry their location. `Bentonville`, `Scotland`.
+- **When**: `yesterday`, `last week`, `december`, `july 4 2025`, `last summer`, `2023`.
+- All together, and folders by name: `whatsapp images`.
+
+How it works (`search/`): the network that recognises scenes for editing gives each photo a fingerprint
+of 512 numbers. Its other half gives words the same kind of fingerprint (`photo/Words.java`), and the
+photos closest to the words are the results. Places come from a list of 78,000 towns inside the app. The
+app looks at each photo once, the newest first, while it is open, and goes on in the background for as
+long as Android allows. What it finds stays in the app's own storage.
+
+It does not read text in photos and does not know people by name.
 
 ## Editing a photo
 
@@ -28,7 +48,8 @@ The home screen shows the photos on the phone, and under **Edited** the copies t
 also in the Share and Edit menus of other apps. Several photos shared at once are each saved in their
 best match.
 
-- **Looks** are under the photo, the best match first. **Original** is at the start of the row.
+- **Looks** are under the photo, the best match first. The first three are natural improvements; styles
+  that tint, fade or darken come after them. **Original** is at the start of the row.
 - **Hold the photo** to see the original. Pinch or double-tap to look closer.
 - **Strength** goes from the original (0%) to the look (100%).
 - **Save** writes `<original>_edited.jpg` to `Pictures/RawDarkroom` at full size, with capture time,
@@ -47,7 +68,8 @@ What happens to a photo (`photo/Retoucher.java`):
    app subtracts what this photo already has. So the same look is a different edit for each photo
    (`photo/Look.java`).
 5. **It orders the looks**: by what is usual for such scenes, by how much the result should please, and
-   by what you saved before. Looks that would make the photo dark, pale or more tinted come later.
+   by what you saved before. Looks that would make the photo dark, pale or tinted come later, and the
+   first three are natural ones, unless you chose a style several times.
 
 Areas follow the edges in the photo, without glows. A look hardly darkens faces, does not wash out the
 sky or turn it purple, and strong colours do not turn neon. Detail and noise are left as the camera
@@ -117,6 +139,9 @@ To publish a new release, change `version.txt` (for example to `1.0.1`) and push
   looks: what is in a photo foretells the look only a little better than chance. That is why there is a
   choice, and why the app learns from what you save.
 - **Rooms are matched less closely than landscapes.** Few of the photos in the library are indoors.
+- **Search makes mistakes.** Its network is small, so that it fits a phone. Common things work well;
+  brands, names, text in a photo and small things in the background do not. Places need photos that
+  carry a location.
 - **It cannot bring back what the camera threw away**: detail that was smoothed over, blown-out
   highlights, motion blur.
 - **It can mistake what it sees**, such as a pale wall for a sky, and then edits it as such. The word
@@ -150,15 +175,16 @@ The RAW darkroom:
 
 ```
 app/src/main/java/io/github/bags156/rawdarkroom/
-  HomeActivity.java      the photos on the phone, and the edited ones
+  HomeActivity.java      the photos on the phone, and the edited ones, with the search
   EditActivity.java      one photo: its looks, strength, save, share
   SettingsActivity.java  automatic editing, and the way to the RAW darkroom
   MainActivity.java      the RAW darkroom
   Media.java             finding, reading and saving photos, with their colour space, HDR and details
   auto/                  Converter (edits and saves), and the background job that watches for new
                          photos
-  photo/                 the editor: Retoucher, Eye, Library, Look, Taste, and what they need. Pure
-                         Java.
+  photo/                 the editor: Retoucher, Eye, Library, Look, Taste, and what they need; and
+                         Words, which reads what is searched for. Pure Java.
+  search/                Finder (searches), Places, When, and Indexer, which gets photos ready
   core/                  colour tables, Oklab, and the RAW darkroom's processing. Pure Java.
   ui/                    the photo with zoom, the row of looks, the live preview, and the app's style
 tools/learn/             how the app learned what it knows
@@ -169,6 +195,6 @@ tools/app-test.sh        uses the app on an emulator and checks what it saves
 
 `./gradlew testDebugUnitTest` checks the editor on drawn scenes: the networks decide as their originals
 do, the looks on offer really differ, one look is a different edit for each photo, faces do not get
-dark, skies do not turn purple, nothing gets a glow. `connectedDebugAndroidTest` checks
+dark, skies do not turn purple, nothing gets a glow; and that searches find what they should. `connectedDebugAndroidTest` checks
 on a device that wide colours, HDR and capture details survive. The **App test** workflow does both
 and then uses the app on an emulator.

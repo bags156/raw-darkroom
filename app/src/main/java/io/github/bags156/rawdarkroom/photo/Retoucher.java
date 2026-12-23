@@ -457,6 +457,9 @@ public final class Retoucher {
                         float l = n;
                         float sky = 1.7f * (lineSky[i] + (lineSky[i + 1] - lineSky[i]) * u);
                         sky = sky > 1f ? 1f : sky;
+                        float vivid = (float) Math.sqrt(ra * ra + rb * rb);
+                        float intense = (vivid - STRONG) * (1f / (STRONGEST - STRONG));
+                        intense = intense < 0f ? 0f : (intense > 1f ? 1f : intense);
                         float at = l * Look.FINE;
                         int q = (int) at;
                         n = look.tone[q] + (look.tone[q + 1] - look.tone[q]) * (at - q);
@@ -467,13 +470,13 @@ public final class Retoucher {
                         } else {
                             // Lighter tones must not wash the sky out.
                             n -= (n - l) * 0.8f * sky;
+                            // A strong red has no lighter version. It would only turn pink.
+                            n -= (n - l) * 0.7f * intense;
                         }
-                        float vivid = (float) Math.sqrt(ra * ra + rb * rb);
                         int h360 = (int) (Look.hue(ra, rb) + 0.5f);
                         float gain = look.colour[h360];
                         if (gain > 1f) {
-                            float s = (vivid - STRONG) * (1f / (STRONGEST - STRONG));
-                            gain = 1f + (gain - 1f) * (1f - 0.8f * (s < 0f ? 0f : (s > 1f ? 1f : s)));
+                            gain = 1f + (gain - 1f) * (1f - 0.8f * intense);
                         }
                         // Skin must not turn ruddy.
                         gain = 1f + (gain - 1f) * (1f - (gain > 1f ? 0.85f : 0.5f) * skin)

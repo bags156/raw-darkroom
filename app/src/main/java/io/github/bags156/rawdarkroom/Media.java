@@ -20,6 +20,7 @@ import io.github.bags156.rawdarkroom.search.Finder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -179,15 +180,38 @@ public final class Media {
         return list;
     }
 
-    /** Where a photo was taken, as latitude and longitude, or null if it does not say. */
-    public static float[] location(ContentResolver resolver, Uri uri) {
+    /** Where and when a photo was taken, as it says itself. */
+    public static final class Origin {
+        /** NaN if it does not say. */
+        public float lat = Float.NaN;
+        public float lon = Float.NaN;
+        /** The day there, counted from 1970, or {@link Integer#MIN_VALUE}. */
+        public int day = Integer.MIN_VALUE;
+    }
+
+    public static Origin origin(ContentResolver resolver, Uri uri) {
+        Origin o = new Origin();
         // Without this Android blanks the location. It needs ACCESS_MEDIA_LOCATION.
         try (InputStream in = resolver.openInputStream(MediaStore.setRequireOriginal(uri))) {
+            if (in == null) {
+                return o;
+            }
+            ExifInterface exif = new ExifInterface(in);
             float[] where = new float[2];
-            return in != null && new ExifInterface(in).getLatLong(where) ? where : null;
-        } catch (IOException | RuntimeException e) {
-            return null;
+            if (exif.getLatLong(where)) {
+                o.lat = where[0];
+                o.lon = where[1];
+            }
+            String when = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL);
+            if (when != null && when.matches("[12]\\d{3}:\\d\\d:\\d\\d.*")) {
+                o.day = (int) LocalDate.of(Integer.parseInt(when.substring(0, 4)),
+                        Integer.parseInt(when.substring(5, 7)),
+                        Integer.parseInt(when.substring(8, 10))).toEpochDay();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Then it does not say.
         }
+        return o;
     }
 
     /** True if the bitmap's pixels are Display P3 rather than sRGB. */

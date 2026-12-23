@@ -1,8 +1,8 @@
 # How the app learned to edit
 
 The app looks at each photo (the eye), repairs it a little (the taste), finds photos like it and works
-back to how those were edited (the looks). What it knows is in two files: `photo/eye.bin` (10 MB, the
-eye and the taste) and `photo/looks.bin` (1 MB). This is where they come from.
+back to how those were edited (the looks). For editing it knows two files: `photo/eye.bin` (10 MB, the
+eye and the taste) and `photo/looks.bin` (1 MB). Searching has two more, see the end. This is where they come from.
 
 **The eye** says what is in a photo: the kind of scene, and roughly where there is sky, people,
 plants, water, or something solid. It is the picture half of
@@ -38,7 +38,9 @@ photo", closer to photos that many people download, closer to finished photos th
 linear fit foretells those scores from the photo, so that the app does not have to try all of them. It
 puts the best of the 19 among its first three in about 6 of 10 photos it did not learn from (one fixed
 order for all photos: 5 of 10). Looks that score well on everything are held back, or one of them would
-come first on half of all photos.
+come first on half of all photos. Those scores like styles more than people do, so the app starts with the
+six looks that change light and colour without a tint, and measures for each photo how much a look darkens,
+fades, burns out or tints it (`Library.dull`).
 
 What this can and cannot do: on photos kept out, the look that the photographer chose is among the six
 that are most usual for such scenes in 38% of cases, where chance gives 32%. Content says little about
@@ -85,3 +87,19 @@ python3 pack.py TinyCLIP-ViT-8M-16-Text-3M-YFCC15M.pt net.pt net2.pt eye.bin
   by eye, for this run. The scripts that learned the order of the looks and that write `looks.bin` are
   not here; `photo/Library.java` shows what is in the file.
 - `RetoucherTest` compares the app's Java with the networks in PyTorch on three drawn scenes.
+
+## Search
+
+`photo/words.bin` (11 MB) is the text half of the same TinyCLIP, with its 49,408 word pieces, written by
+`words.py`: 4 bits for what each piece means, 8 for the rest. Its fingerprints agree with the original's
+to 0.997 or better. What all texts of the form "a photo of ..." have in common is taken off a search,
+which puts more of the right photos first.
+
+Larger ones were tried on 6,000 photos of the library, with 85 searches for common things and 2,400 whole
+captions. Of the first 12 results for a common thing 69% are right with this one, 71% with TinyCLIP
+ViT-40M/32 and 72% with ViT-39M/16. A caption finds its own photo among the first 12 in 46%, 52% and
+57% of cases. The larger ones are five times as large and take up to five times as long for each photo,
+so the small one stays.
+
+`search/places.bin` (1.5 MB) is written by `places.py` from the files of the Python packages
+`geonamescache` and `reverse_geocoder`, both made from GeoNames (CC BY 4.0).

@@ -196,9 +196,8 @@ public final class Indexer extends JobService {
             // Cannot be read. It is remembered without a fingerprint, so as not to try again.
             Log.i(TAG, "search: cannot read " + photo.name + ": " + e);
         }
-        float[] where = Media.location(resolver, photo.uri);
-        finder.add(photo.id, photo.changed, mark, where == null ? Float.NaN : where[0],
-                where == null ? Float.NaN : where[1]);
+        Media.Origin from = Media.origin(resolver, photo.uri);
+        finder.add(photo.id, photo.changed, mark, from.lat, from.lon, from.day);
     }
 
     private static synchronized void save(Context app, Finder finder) {

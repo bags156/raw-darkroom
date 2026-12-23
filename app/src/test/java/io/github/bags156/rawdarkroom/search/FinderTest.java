@@ -61,7 +61,7 @@ public class FinderTest {
             throws Exception {
         Shot s = new Shot(shots.size() + 1, what, day, folder);
         shots.add(s);
-        finder.add(s.id, 7, Words.get().search(what), lat, lon);
+        finder.add(s.id, 7, Words.get().search(what), lat, lon, Integer.MIN_VALUE);
     }
 
     private void fill() throws Exception {
@@ -113,6 +113,16 @@ public class FinderTest {
         assertEquals("[new]", found("today"));
     }
 
+    /** Android may only know when a file was copied to the phone. */
+    @Test
+    public void theDayAPhotoCarriesCounts() throws Exception {
+        fill();
+        finder.add(1, 7, Words.get().search("dog"), Float.NaN, Float.NaN,
+                (int) LocalDate.of(2019, 5, 6).toEpochDay());
+        assertEquals("[dog]", found("may 2019"));
+        assertEquals("[]", found("december 2026"));
+    }
+
     @Test
     public void suggestsWhatIsThere() throws Exception {
         fill();
@@ -124,7 +134,7 @@ public class FinderTest {
     @Test
     public void remembers() throws Exception {
         fill();
-        finder.add(50, 8, null, 1f, 2f);
+        finder.add(50, 8, null, 1f, 2f, 3);
         File f = File.createTempFile("finder", null);
         finder.save(f);
         Finder again = new Finder();
