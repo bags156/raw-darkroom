@@ -48,10 +48,10 @@ for name in ("portrait", "shade", "coffee", "cat"):
     print(f"{name}: {a.size}, middle {middle(b):.0f} -> {middle(a):.0f}, change {change:.1f}, likeness {same:.3f}")
     if same < 0.93:
         fail(f"{name}: does not look like the original")
-    if change < 1.5:
+    if change < 4:
         fail(f"{name}: nothing was done")
 if os.path.exists(f"{folder}/shade-after.jpg"):
-    if middle(load(f"{folder}/shade-after.jpg")[1]) < middle(load(f"{folder}/shade-before.jpg")[1]) + 6:
+    if middle(load(f"{folder}/shade-after.jpg")[1]) < middle(load(f"{folder}/shade-before.jpg")[1]) + 2:
         fail("the photo in the shade should get lighter")
 
 for path in sorted(glob.glob(folder + "/*.jpg") + glob.glob(folder + "/*.png")):

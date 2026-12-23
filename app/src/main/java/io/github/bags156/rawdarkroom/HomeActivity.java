@@ -36,8 +36,8 @@ import io.github.bags156.rawdarkroom.auto.AutoConvert;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.auto.Scanner;
-import io.github.bags156.rawdarkroom.auto.Shot;
 import io.github.bags156.rawdarkroom.ui.CompareView;
+import io.github.bags156.rawdarkroom.ui.Preview;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.io.IOException;
@@ -74,6 +74,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
     private LinearLayout heroCard;
     private LinearLayout emptyCard;
     private CompareView hero;
+    private Preview heroPreview;
     private TextView heroCaption;
     private Switch autoSwitch;
     private View statusDot;
@@ -129,8 +130,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         content.addView(Ui.overline(this, "Raw Darkroom"));
         TextView title = Ui.text(this, "Better photos", 32, Ui.TEXT, true);
         content.addView(title, Ui.matchWidth(this, 4));
-        TextView subtitle = Ui.text(this, "Open a photo and its light, color and detail are "
-                + "improved to suit it.", 15, Ui.TEXT_2, false);
+        TextView subtitle = Ui.text(this, "Open a photo and its light and color are edited to "
+                + "suit what is in it.", 15, Ui.TEXT_2, false);
         content.addView(subtitle, Ui.matchWidth(this, 6));
 
         openButton = Ui.button(this, "Open photos", true);
@@ -147,6 +148,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         hero = new CompareView(this);
         hero.setCropToFill(true, 22);
         hero.setAutoHeight(true);
+        heroPreview = new Preview(hero, background);
         heroCard.addView(hero, Ui.matchWidth());
         LinearLayout captionRow = row();
         int cp = Ui.dp(this, 16);
@@ -225,16 +227,16 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         strengthRow.addView(strengthValue);
         strengthCard.addView(strengthRow, Ui.matchWidth());
         strengthBar = new SeekBar(this);
-        strengthBar.setMax(100);
+        strengthBar.setMax(Math.round(100 * AutoSettings.MOST_STRENGTH));
         Ui.tint(strengthBar);
-        strengthBar.setContentDescription("How much of the change to keep");
+        strengthBar.setContentDescription("How strong the edit is");
         strengthBar.setProgress(Math.round(AutoSettings.strength(this) * 100f));
         showStrength(strengthBar.getProgress());
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 showStrength(progress);
-                hero.setMix(progress / 100f);
+                heroPreview.set(progress);
             }
 
             @Override
@@ -248,8 +250,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         });
         LinearLayout.LayoutParams barLp = Ui.matchWidth(this, 10);
         strengthCard.addView(strengthBar, barLp);
-        strengthCard.addView(Ui.text(this, "For new photos. Drag to preview it on the latest one; "
-                + "photos you open have a slider of their own.", 13, Ui.TEXT_3, false),
+        strengthCard.addView(Ui.text(this, "For new photos. 100% is what the app thinks suits a "
+                + "photo; drag to see less or more on the latest one.", 13, Ui.TEXT_3, false),
                 Ui.matchWidth(this, 10));
         content.addView(strengthCard, Ui.matchWidth(this, 14));
 
@@ -515,19 +517,16 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         }
         heroCaption.setText(caption(entry));
         final ContentResolver resolver = getContentResolver();
+        final int strength = strengthBar.getProgress();
         background.execute(() -> {
-            Bitmap original = null;
+            Preview.Prepared photo = null;
             Bitmap after = null;
             try {
-                original = Media.decode(resolver, entry.source, HERO_SIZE);
-                after = original.copy(Bitmap.Config.ARGB_8888, true);
-                if (after != null) {
-                    Converter.improve(after, Shot.of(resolver, entry.source, original), 1f);
-                }
+                photo = Preview.prepare(Media.decode(resolver, entry.source, HERO_SIZE), strength);
             } catch (IOException | RuntimeException | OutOfMemoryError | InterruptedException e) {
-                original = null;
+                photo = null;
             }
-            if (after == null) {
+            if (photo == null) {
                 // The original is gone (or unreadable): show the copy alone.
                 try {
                     after = Media.decode(resolver, entry.output, HERO_SIZE);
@@ -535,18 +534,22 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
                     after = null;
                 }
             }
-            final Bitmap b = original;
+            final Preview.Prepared p = photo;
             final Bitmap a = after;
             ui.post(() -> {
                 if (generation != heroGeneration.get() || isDestroyed()) {
                     return;
                 }
-                if (a == null) {
+                if (p != null) {
+                    heroPreview.show(p, strengthBar.getProgress());
+                } else if (a != null) {
+                    heroPreview.clear();
+                    hero.setImages(null, a);
+                    hero.setMix(1f);
+                } else {
                     AutoSettings.forget(this, entry.output);
                     return;
                 }
-                hero.setImages(b, a);
-                hero.setMix(b == null ? 1f : strengthBar.getProgress() / 100f);
                 heroCard.setVisibility(View.VISIBLE);
                 emptyCard.setVisibility(View.GONE);
             });
@@ -711,7 +714,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
                 try {
                     String name = Media.displayName(resolver, uri);
                     Uri output = Converter.convert(resolver, uri, name, Media.dateTaken(resolver, uri),
-                            strength);
+                            strength, null);
                     AutoSettings.record(app, uri, output, name);
                     done++;
                 } catch (InterruptedException e) {

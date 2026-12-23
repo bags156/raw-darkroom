@@ -158,7 +158,8 @@ public final class Scanner {
                     Uri source = ContentUris.withAppendedId(images(), id);
                     String safeName = name == null || name.isEmpty() ? "photo_" + id + ".jpg" : name;
                     try {
-                        Uri output = Converter.convert(resolver, source, safeName, taken, strength);
+                        Uri output = Converter.convert(resolver, source, safeName, taken,
+                                strength, null);
                         AutoSettings.record(context, source, output, safeName);
                         result.converted++;
                     } catch (InterruptedException e) {

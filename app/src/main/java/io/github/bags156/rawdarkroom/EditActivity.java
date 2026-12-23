@@ -22,8 +22,9 @@ import android.widget.TextView;
 
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
-import io.github.bags156.rawdarkroom.auto.Shot;
+import io.github.bags156.rawdarkroom.photo.Retoucher;
 import io.github.bags156.rawdarkroom.ui.CompareView;
+import io.github.bags156.rawdarkroom.ui.Preview;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.io.IOException;
@@ -34,8 +35,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Opens a photo, improves it at once and shows both versions. One slider decides how much of the
- * change to keep; Save writes a full-size copy. Reached from the home screen, and from the Share
+ * Opens a photo, improves it at once and shows both versions. One slider makes the edit weaker or
+ * stronger; Save writes a full-size copy. Reached from the home screen, and from the Share
  * and Edit menus of other apps.
  */
 public class EditActivity extends Activity {
@@ -50,6 +51,7 @@ public class EditActivity extends Activity {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
 
     private CompareView compare;
+    private Preview preview;
     private TextView message;
     private TextView amount;
     private SeekBar bar;
@@ -58,6 +60,8 @@ public class EditActivity extends Activity {
 
     private Uri source;
     private String name = "photo";
+    /** What to do with this photo; the same on the screen and in the copy. */
+    private Retoucher.Plan plan;
     private boolean ready;
     private boolean saving;
     /** The saved copy, and the slider's position it was saved with. */
@@ -164,6 +168,7 @@ public class EditActivity extends Activity {
         FrameLayout middle = new FrameLayout(this);
         compare = new CompareView(this);
         compare.setLabels("Original", "Improved");
+        preview = new Preview(compare, work);
         middle.addView(compare, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         message = Ui.text(this, "Opening…", 14, Color.WHITE, true);
@@ -186,14 +191,14 @@ public class EditActivity extends Activity {
         labels.addView(amount);
         bottom.addView(labels, Ui.matchWidth());
         bar = new SeekBar(this);
-        bar.setMax(100);
+        bar.setMax(Math.round(100 * AutoSettings.MOST_STRENGTH));
         Ui.tint(bar);
-        bar.setContentDescription("How much of the change to keep");
+        bar.setContentDescription("How strong the edit is");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
                 amount.setText(String.format(Locale.US, "%d%%", progress));
-                compare.setMix(progress / 100f);
+                preview.set(progress);
                 showButtons();
             }
 
@@ -259,13 +264,10 @@ public class EditActivity extends Activity {
 
     private void load() {
         final ContentResolver resolver = getContentResolver();
+        final int strength = bar.getProgress();
         work.execute(() -> {
             try {
                 final Bitmap before = Media.decode(resolver, source, VIEW_SIZE);
-                final Bitmap after = before.copy(Bitmap.Config.ARGB_8888, true);
-                if (after == null) {
-                    throw new IOException("not enough memory");
-                }
                 ui.post(() -> {
                     if (!isDestroyed()) {
                         compare.setLabels("Original", "Original");
@@ -273,14 +275,14 @@ public class EditActivity extends Activity {
                         say("Improving…");
                     }
                 });
-                Converter.improve(after, Shot.of(resolver, source, before), 1f);
+                final Preview.Prepared photo = Preview.prepare(before, strength);
                 ui.post(() -> {
                     if (isDestroyed()) {
                         return;
                     }
                     compare.setLabels("Original", "Improved");
-                    compare.setImages(before, after);
-                    compare.setMix(bar.getProgress() / 100f);
+                    preview.show(photo, bar.getProgress());
+                    plan = photo.plan;
                     ready = true;
                     say(null);
                     showButtons();
@@ -323,12 +325,13 @@ public class EditActivity extends Activity {
         final Context app = getApplicationContext();
         final Uri photo = source;
         final String title = name;
+        final Retoucher.Plan decided = plan;
         SAVING.execute(() -> {
             Uri saved = null;
             String problem = null;
             try {
                 saved = Converter.convert(app.getContentResolver(), photo, title,
-                        Media.dateTaken(app.getContentResolver(), photo), progress / 100f);
+                        Media.dateTaken(app.getContentResolver(), photo), progress / 100f, decided);
                 AutoSettings.record(app, photo, saved, title);
             } catch (InterruptedException e) {
                 problem = "interrupted";
@@ -377,6 +380,9 @@ public class EditActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (preview != null) {
+            preview.clear();
+        }
         work.shutdownNow();
     }
 }
