@@ -1,6 +1,7 @@
 package io.github.bags156.rawdarkroom.auto;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.net.Uri;
@@ -8,6 +9,7 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import io.github.bags156.rawdarkroom.Media;
+import io.github.bags156.rawdarkroom.photo.Look;
 import io.github.bags156.rawdarkroom.photo.Picture;
 import io.github.bags156.rawdarkroom.photo.Retoucher;
 import io.github.bags156.rawdarkroom.photo.Rows;
@@ -17,7 +19,7 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Improves a photo, and saves improved copies. Thread-safe. */
+/** Gives photos their looks, and saves edited copies. Thread-safe. */
 public final class Converter {
 
     public static final int JPEG_QUALITY = 95;
@@ -38,29 +40,48 @@ public final class Converter {
     }
 
     /**
-     * Improves {@code source} at full resolution and saves the copy to Pictures/RawDarkroom.
+     * Edits {@code source} at full resolution and saves the copy to Pictures/RawDarkroom.
      * Blocking; returns the copy's Uri.
      *
      * @param name      the original's file name
      * @param dateTaken capture time in milliseconds, or 0 if unknown
-     * @param strength  0 for a plain copy, 1 for what suits the photo, up to 1.5
-     * @param plan      what was decided for this photo before, or null to decide now
+     * @param plan      what was found out about this photo, and {@code look} one of its looks
+     * @param strength  0 for a plain copy, 1 for all of the look
      */
     public static Uri convert(ContentResolver resolver, Uri source, String name, long dateTaken,
-            float strength, Retoucher.Plan plan) throws IOException, InterruptedException {
+            Retoucher.Plan plan, Look look, float strength) throws IOException, InterruptedException {
         Bitmap bmp = Media.decode(resolver, source, 0);
         try {
             if (strength > 0f) {
-                render(plan != null ? plan : study(bmp), strength, bmp, bmp);
+                render(plan, look, strength, bmp, bmp);
             }
-            return Media.saveJpeg(resolver, bmp, Media.baseName(name) + SUFFIX + ".jpg",
-                    dateTaken, JPEG_QUALITY, source);
+            return save(resolver, bmp, source, name, dateTaken);
         } finally {
             bmp.recycle();
         }
     }
 
-    /** Looks at an upright photo and decides how to edit it. Not for a bitmap on the screen. */
+    /** The same, with the look that suits the photo best. */
+    public static Uri convert(Context context, Uri source, String name, long dateTaken)
+            throws IOException, InterruptedException {
+        ContentResolver resolver = context.getContentResolver();
+        Bitmap bmp = Media.decode(resolver, source, 0);
+        try {
+            Retoucher.Plan plan = study(bmp);
+            render(plan, plan.looks(AutoSettings.liked(context)).get(0), 1f, bmp, bmp);
+            return save(resolver, bmp, source, name, dateTaken);
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    private static Uri save(ContentResolver resolver, Bitmap bmp, Uri source, String name,
+            long dateTaken) throws IOException {
+        return Media.saveJpeg(resolver, bmp, Media.baseName(name) + SUFFIX + ".jpg", dateTaken,
+                JPEG_QUALITY, source);
+    }
+
+    /** Looks at an upright photo and finds the looks for it. Not for a bitmap on the screen. */
     public static Retoucher.Plan study(Bitmap photo) throws IOException, InterruptedException {
         long start = SystemClock.elapsedRealtime();
         Retoucher retoucher = Retoucher.get();
@@ -78,13 +99,13 @@ public final class Converter {
      * Edits a photo into another bitmap of the same size and colour space, or into itself. Neither
      * may be on the screen.
      */
-    public static void render(Retoucher.Plan plan, float strength, Bitmap photo, Bitmap into)
-            throws InterruptedException {
+    public static void render(Retoucher.Plan plan, Look look, float strength, Bitmap photo,
+            Bitmap into) throws InterruptedException {
         long start = SystemClock.elapsedRealtime();
         try (Numbers in = new Numbers(photo); Numbers out = into == photo ? in : new Numbers(into)) {
-            Retoucher.apply(plan, strength, in, in.space(), ROWS, out);
+            Retoucher.apply(plan, look, strength, in, in.space(), ROWS, out);
         }
-        Log.i(TAG, "edited " + photo.getWidth() + "x" + photo.getHeight() + " in "
+        Log.i(TAG, look.name + " on " + photo.getWidth() + "x" + photo.getHeight() + " in "
                 + (SystemClock.elapsedRealtime() - start) + " ms");
     }
 

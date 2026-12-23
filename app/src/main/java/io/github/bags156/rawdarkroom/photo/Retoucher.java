@@ -5,16 +5,18 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.SoftReference;
+import java.util.List;
 
 /**
- * Edits a photo the way a photographer would finish a picture like it. {@link #study} looks at the
- * photo once: the {@link Eye} sees what is in it, and {@link Taste} decides on an {@link Edit}.
- * {@link #apply} then carries that out at any size and strength.
+ * Edits a photo the way photographers finish photos like it. {@link #study} looks at the photo
+ * once: the {@link Eye} sees what is in it, {@link Taste} decides what needs repair, and the
+ * {@link Library} finds photos like it and works out their looks for this one. {@link #apply} then
+ * gives the photo one of those {@link Look}s, at any size and strength.
  */
 public final class Retoucher {
 
-    /** The networks learned to be careful. At this size their edits are as clear as they should be. */
-    static final float BOLDNESS = 2.3f;
+    /** How much of the repair to do. The looks do the rest. */
+    static final float REPAIR = 0.8f;
     /** Longest side of the maps of a photo. */
     private static final int MAP = 512;
     /** How far around a place counts when maps are fitted to edges, as a share of the photo. */
@@ -26,18 +28,40 @@ public final class Retoucher {
     private static final float FINE = 8f;
 
     private static final String FILE = "eye.bin";
-    /** 34 MB in memory: Android may have it back when it runs low. */
+    private static final String LIBRARY = "looks.bin";
+    /** 36 MB in memory: Android may have it back when it runs low. */
     private static SoftReference<Retoucher> loaded = new SoftReference<>(null);
 
     private final Eye eye;
     private final Taste taste;
+    private final Library library;
 
-    private Retoucher(DataInputStream d) throws IOException {
-        if (d.readInt() != 0x45594531) { // "EYE1"
-            throw new IOException("not the expected file");
+    private Retoucher() throws IOException {
+        try (DataInputStream d = open(FILE, 0x45594531)) { // "EYE1"
+            eye = new Eye(d);
+            taste = new Taste(d);
+            end(d);
         }
-        eye = new Eye(d);
-        taste = new Taste(d);
+        try (DataInputStream d = open(LIBRARY, 0x4C4F4B31)) { // "LOK1"
+            library = new Library(d);
+            end(d);
+        }
+    }
+
+    private static DataInputStream open(String file, int kind) throws IOException {
+        InputStream in = Retoucher.class.getResourceAsStream(file);
+        if (in == null) {
+            throw new IOException("the app is incomplete: " + file + " is missing");
+        }
+        DataInputStream d = new DataInputStream(new BufferedInputStream(in, 1 << 16));
+        if (d.readInt() != kind) {
+            d.close();
+            throw new IOException(file + " is not the expected file");
+        }
+        return d;
+    }
+
+    private static void end(DataInputStream d) throws IOException {
         if (d.read() != -1) {
             throw new IOException("unexpected data at the end");
         }
@@ -47,19 +71,18 @@ public final class Retoucher {
     public static synchronized Retoucher get() throws IOException {
         Retoucher r = loaded.get();
         if (r == null) {
-            InputStream in = Retoucher.class.getResourceAsStream(FILE);
-            if (in == null) {
-                throw new IOException("the app is incomplete: " + FILE + " is missing");
-            }
-            try (DataInputStream d = new DataInputStream(new BufferedInputStream(in, 1 << 16))) {
-                r = new Retoucher(d);
-            }
+            r = new Retoucher();
             loaded = new SoftReference<>(r);
         }
         return r;
     }
 
-    /** What to do with one photo, whatever size it is shown or saved at. */
+    /** How many looks there are, and so numbers for {@link Plan#looks}. */
+    public int looks() {
+        return library.size();
+    }
+
+    /** What was found out about one photo. Good for any size it is shown or saved at. */
     public static final class Plan {
         /** The networks' own numbers, see {@link Edit}. */
         final float[] said;
@@ -69,6 +92,8 @@ public final class Retoucher {
         final float[][] areas;
         final float[] skin;
         final float[] light;
+        private Library library;
+        private Library.Match match;
 
         private Plan(float[] said, float skinLightness, int width, int height, float[][] areas,
                 float[] skin, float[] light) {
@@ -81,9 +106,27 @@ public final class Retoucher {
             this.light = light;
         }
 
-        /** The same photo with another edit. */
-        Plan with(float[] numbers) {
-            return new Plan(numbers, skinLightness, width, height, areas, skin, light);
+        /** What is in the photo, in a word or two; empty if that is not clear. */
+        public List<String> words() {
+            return match.words;
+        }
+
+        /** How many photos of the library are of scenes like this one. */
+        public int photos() {
+            return match.photos;
+        }
+
+        /**
+         * The looks worked out for this photo, the one that suits it best first.
+         *
+         * @param liked how often each look was chosen before, by {@link #number}; may be null
+         */
+        public List<Look> looks(int[] liked) {
+            return library.order(match, liked);
+        }
+
+        public Look blackAndWhite() {
+            return match.mono;
         }
 
         /** What was seen and decided, in short, for the log. */
@@ -99,18 +142,25 @@ public final class Retoucher {
                 s.append(' ').append(names[k]).append(' ')
                         .append(Math.round(100 * sum / areas[k].length)).append('%');
             }
-            s.append("; does");
-            for (float v : Edit.of(said, BOLDNESS, skinLightness, 1f)) {
-                s.append(' ').append(Math.round(v * 100) / 100f);
+            s.append("; ").append(match.words).append(", like ").append(match.photos)
+                    .append(" photos; looks");
+            for (Look l : looks(null)) {
+                s.append(' ').append(l.name).append(' ')
+                        .append(Math.round(10 * match.score[l.number]) / 10f);
             }
             return s.toString();
         }
     }
 
-    /** Looks at a photo and decides what to do with it. */
+    /** The place of a look among {@link #looks} numbers, the same for every photo. */
+    public static int number(Look look) {
+        return look.number;
+    }
+
+    /** Looks at a photo and finds the looks for it. */
     public Plan study(Picture photo, Space space, Rows rows) throws InterruptedException {
         final int side = Eye.SIDE;
-        float[][] seen = Grid.small(photo, side, side, rows);
+        final float[][] seen = Grid.small(photo, side, side, rows);
         space.toSrgb(seen);
         Eye.Sight sight = eye.look(seen, rows);
 
@@ -121,8 +171,8 @@ public final class Retoucher {
         }
         float[][] lab = Space.lab(small);
         // As in the training, where faint edges did not count.
-        float[][] areas = fit(sight, small, s, s, 4, 2e-3, 1e-6, rows);
-        float[] stats = Taste.describe(lab, areas, skin(lab, areas));
+        float[][] rough = fit(sight, small, s, s, 4, 2e-3, 1e-6, rows);
+        float[] stats = Taste.describe(lab, rough, skin(lab, rough));
         float[] said = taste.decide(sight.mark, stats);
 
         double k = Math.min(1, MAP / (double) Math.max(photo.width(), photo.height()));
@@ -132,9 +182,43 @@ public final class Retoucher {
         space.toSrgb(small);
         lab = Space.lab(small);
         int reach = (int) Math.max(1, Math.round(REACH * Math.max(w, h)));
-        areas = fit(sight, small, w, h, reach, 1e-3, 0, rows);
+        float[][] areas = fit(sight, small, w, h, reach, 1e-3, 0, rows);
         float[] skin = Grid.blur(skin(lab, areas), w, h, Math.max(w, h) / 500.0, rows);
-        return new Plan(said, Taste.skinLightness(stats), w, h, areas, skin, lab[0]);
+        Plan plan = new Plan(said, Taste.skinLightness(stats), w, h, areas, skin, lab[0]);
+
+        // The looks start from the repaired photo, so that is what has to be measured.
+        final int[] px = new int[side * side];
+        for (int i = 0; i < px.length; i++) {
+            px[i] = 0xFF000000 | to8(seen[0][i]) << 16 | to8(seen[1][i]) << 8 | to8(seen[2][i]);
+        }
+        apply(plan, null, 1f, new Picture() {
+            @Override
+            public int width() {
+                return side;
+            }
+
+            @Override
+            public int height() {
+                return side;
+            }
+
+            @Override
+            public void read(int y, int count, int[] argb) {
+                System.arraycopy(px, y * side, argb, 0, count * side);
+            }
+        }, Space.SRGB, rows, (argb, y, count) -> {
+            for (int i = 0; i < count * side; i++) {
+                for (int c = 0; c < 3; c++) {
+                    seen[c][y * side + i] = argb[i] >> 16 - 8 * c & 255;
+                }
+            }
+        });
+        for (int c = 0; c < 3; c++) {
+            small[c] = Grid.shrink(seen[c], side, side, s, s);
+        }
+        plan.library = library;
+        plan.match = library.match(sight.mark, rough, Space.lab(small));
+        return plan;
     }
 
     private static float[][] fit(Eye.Sight sight, float[][] rgb, int w, int h, int radius,
@@ -155,14 +239,15 @@ public final class Retoucher {
     }
 
     /**
-     * Carries out a plan.
+     * Edits a photo.
      *
-     * @param strength 0 for nothing, 1 for what suits the photo, up to 1.5 for more
+     * @param look     one of the plan's, or null for the repair alone
+     * @param strength 0 for the original, 1 for the look, and anything in between
      */
-    public static void apply(final Plan plan, float strength, final Picture photo, Space space,
-            Rows rows, final Picture.Sink sink) throws InterruptedException {
-        final float[] e = Edit.of(plan.said, BOLDNESS * strength, plan.skinLightness,
-                Math.min(1f, strength));
+    public static void apply(final Plan plan, final Look look, final float strength,
+            final Picture photo, Space space, Rows rows, final Picture.Sink sink)
+            throws InterruptedException {
+        final float[] e = Edit.of(plan.said, REPAIR, plan.skinLightness, 1f);
         final Edit.Curve curve = new Edit.Curve(e);
         final int w = photo.width();
         final int h = photo.height();
@@ -188,7 +273,7 @@ public final class Retoucher {
             light[i] = curve.at(plan.light[i]);
         }
         final Surroundings around = new Surroundings(light, gw, gh, rows);
-        final float[][] maps = {lighter, contrast, colour, hue, plan.skin};
+        final float[][] maps = {lighter, contrast, colour, hue, plan.skin, plan.areas[0]};
 
         // What depends on lightness alone.
         final int steps = (int) (100 * FINE) + 1;
@@ -225,6 +310,11 @@ public final class Retoucher {
         final float[] to = space.toXyz;
         final float[] from = space.fromXyz;
         final float more = e[Edit.COLOUR];
+        final float keep = 1f - strength;
+        final float[] mono = new float[steps];
+        for (int i = 0; i < steps; i++) {
+            mono[i] = middle[i] * 8f * (float) Math.tanh((i / FINE - 50f) / 22f);
+        }
         rows.each(h, 32, (first, end) -> {
             int[] px = new int[w * (end - first)];
             photo.read(first, end - first, px);
@@ -234,6 +324,7 @@ public final class Retoucher {
             float[] lineColour = line[2];
             float[] lineHue = line[3];
             float[] lineSkin = line[4];
+            float[] lineSky = line[5];
             float[] lineAround = new float[around.rowLength()];
             int stride = lineAround.length / Surroundings.RANGES;
             float[] linear = Space.LIGHT;
@@ -304,6 +395,59 @@ public final class Retoucher {
                     float ra = ca * cos - cb * sin + red[k] * tint;
                     float rb = ca * sin + cb * cos + yellow[k] * tint + warm[k] * skin;
 
+                    if (look != null && look.mono) {
+                        // Red filter: skin gets lighter, a blue sky darker.
+                        float m = 0.12f * ra + 0.10f * (rb < 0f ? rb : 0f);
+                        m = n + (m < -6f ? -6f : (m > 6f ? 6f : m));
+                        m = m < 0f ? 0f : (m > 100f ? 100f : m);
+                        n = m + mono[(int) (m * FINE)];
+                        ra = 0f;
+                        rb = 1.2f * middle[(int) (n * FINE)];
+                    } else if (look != null) {
+                        float l = n;
+                        float sky = 1.7f * (lineSky[i] + (lineSky[i + 1] - lineSky[i]) * u);
+                        sky = sky > 1f ? 1f : sky;
+                        float at = l * Look.FINE;
+                        int q = (int) at;
+                        n = look.tone[q] + (look.tone[q + 1] - look.tone[q]) * (at - q);
+                        if (n < l) {
+                            // Faces stay out of the dark.
+                            float face = 1.7f * skin;
+                            n += (l - n) * 0.85f * (face > 1f ? 1f : face);
+                        } else {
+                            // Lighter tones must not wash the sky out.
+                            n -= (n - l) * 0.8f * sky;
+                        }
+                        float vivid = (float) Math.sqrt(ra * ra + rb * rb);
+                        int h360 = (int) (Look.hue(ra, rb) + 0.5f);
+                        float gain = look.colour[h360];
+                        if (gain > 1f) {
+                            float s = (vivid - STRONG) * (1f / (STRONGEST - STRONG));
+                            gain = 1f + (gain - 1f) * (1f - 0.8f * (s < 0f ? 0f : (s > 1f ? 1f : s)));
+                        }
+                        gain = 1f + (gain - 1f) * (1f - 0.5f * skin)
+                                * (vivid < 6f ? vivid * (1f / 6f) : 1f);
+                        float up = (n > 1f ? n : 1f) / (l > 1f ? l : 1f);
+                        up = up < 0.3f ? 0.3f : (up > 2f ? 2f : up);
+                        root = (float) Math.sqrt(up);
+                        gain *= root * (float) Math.sqrt(root);
+                        v = look.turn[h360] * (1f - 0.8f * skin);
+                        v2 = v * v;
+                        cos = (1f - v2 * (0.5f - v2 * (1f / 24f))) * gain;
+                        sin = v * (1f - v2 * (1f / 6f)) * gain;
+                        q = (int) (n * Look.FINE);
+                        float reds = look.red[q] * tint;
+                        if (reds > 0f && rb < 4f) {
+                            // Warmth turns blue into purple, so skies and blue things take little.
+                            float blue = rb < -12f ? 1f : (rb < 0f ? rb * (-1f / 12f) : 0f);
+                            float cold = (4f - rb) * 0.1f;
+                            reds *= 1f - 0.85f * (cold > 1f ? 1f : cold) * (blue > sky ? blue : sky);
+                        }
+                        float a = ra * cos - rb * sin + reds;
+                        rb = ra * sin + rb * cos + look.yellow[q] * tint;
+                        ra = a;
+                    }
+
                     fy = (n + 16f) * (1f / 116f);
                     fx = Space.light(fy + ra * (1f / 500f));
                     fz = Space.light(fy - rb * (1f / 200f));
@@ -322,8 +466,10 @@ public final class Retoucher {
                     }
                     // A trace of noise hides the steps between 8-bit levels in smooth skies.
                     float grain = grain(x, y);
-                    px[o + x] = 0xFF000000 | to8(Space.shown(r) + grain) << 16
-                            | to8(Space.shown(g) + grain) << 8 | to8(Space.shown(b) + grain);
+                    r = (c >> 16 & 255) * keep + (Space.shown(r) + grain) * strength;
+                    g = (c >> 8 & 255) * keep + (Space.shown(g) + grain) * strength;
+                    b = (c & 255) * keep + (Space.shown(b) + grain) * strength;
+                    px[o + x] = 0xFF000000 | to8(r) << 16 | to8(g) << 8 | to8(b);
                 }
             }
             sink.rows(px, first, end - first);

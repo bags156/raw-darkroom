@@ -126,7 +126,6 @@ public final class Scanner {
 
         ContentResolver resolver = context.getContentResolver();
         String self = context.getPackageName();
-        float strength = AutoSettings.strength(context);
         try (Cursor c = resolver.query(images(), columns, args, null)) {
             if (c == null) {
                 return;
@@ -158,8 +157,7 @@ public final class Scanner {
                     Uri source = ContentUris.withAppendedId(images(), id);
                     String safeName = name == null || name.isEmpty() ? "photo_" + id + ".jpg" : name;
                     try {
-                        Uri output = Converter.convert(resolver, source, safeName, taken,
-                                strength, null);
+                        Uri output = Converter.convert(context, source, safeName, taken);
                         AutoSettings.record(context, source, output, safeName);
                         result.converted++;
                     } catch (InterruptedException e) {

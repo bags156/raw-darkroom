@@ -22,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
+import io.github.bags156.rawdarkroom.photo.Look;
+import io.github.bags156.rawdarkroom.photo.Retoucher;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -99,17 +101,16 @@ public class ConvertTest {
         Uri source = save(before);
         assertTrue("the test photo is HDR", Media.decode(resolver, source, 0).hasGainmap());
 
-        Uri copy = Converter.convert(resolver, source, "IMG_1.jpg", 0, 1f, null);
+        Uri copy = Converter.convert(context, source, "IMG_1.jpg", 0);
         Bitmap after = Media.decode(resolver, copy, 0);
         assertEquals(W, after.getWidth());
         assertEquals(H, after.getHeight());
         assertTrue("Display P3 is kept", Media.isDisplayP3(after));
         assertTrue("HDR is kept", after.hasGainmap());
         int[] sky = numbers(after, 500, 200);
-        assertTrue("the sky stays blue: " + sky[0] + " " + sky[2], sky[2] - sky[0] > 108);
+        assertTrue("the sky stays blue: " + sky[0] + " " + sky[2], sky[2] - sky[0] > 60);
         int[] red = numbers(after, 1050, 780);
-        assertTrue("strong red is not cut off: " + red[0] + " " + red[1], red[0] - red[1] > 185);
-        assertTrue("the sky gets deeper: " + sky[0], sky[0] < 80);
+        assertTrue("strong red is not cut off: " + red[0] + " " + red[1], red[0] - red[1] > 150);
 
         try (InputStream in = resolver.openInputStream(copy)) {
             ExifInterface exif = new ExifInterface(in);
@@ -121,22 +122,33 @@ public class ConvertTest {
     }
 
     @Test
-    public void noStrengthChangesNothingAndMoreChangesMore() throws Exception {
+    public void strengthGoesFromTheOriginalToTheLook() throws Exception {
         Uri source = save(photo(ColorSpace.get(ColorSpace.Named.SRGB)));
-        // How much red there is in the sky: less, the deeper it gets.
-        double[] red = new double[4];
-        float[] strengths = {0f, 0.5f, 1f, 1.5f};
-        for (int i = 0; i < red.length; i++) {
-            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, strengths[i], null);
+        Retoucher.Plan plan = Converter.study(Media.decode(resolver, source, 600));
+        Look look = plan.blackAndWhite();
+        // How much bluer than red the sky is.
+        double[] blue = new double[3];
+        float[] strengths = {0f, 0.5f, 1f};
+        for (int i = 0; i < blue.length; i++) {
+            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, plan, look, strengths[i]);
             assertNotNull(copy);
             Bitmap b = Media.decode(resolver, copy, 0);
             for (int x = 300; x < 500; x++) {
-                red[i] += numbers(b, x, 200)[0] / 200.0;
+                int[] c = numbers(b, x, 200);
+                blue[i] += (c[2] - c[0]) / 200.0;
             }
         }
-        assertEquals(90, red[0], 2);
-        assertTrue(Arrays.toString(red), red[1] < red[0] - 5 && red[2] < red[1] - 5);
-        assertTrue(Arrays.toString(red), red[3] < red[2] - 3);
+        assertEquals(Arrays.toString(blue), 115, blue[0], 4);
+        assertEquals(Arrays.toString(blue), 57, blue[1], 6);
+        assertEquals(Arrays.toString(blue), 0, blue[2], 6);
+    }
+
+    @Test
+    public void looksThatWereSavedAreRemembered() {
+        int before = AutoSettings.liked(context).length > 7 ? AutoSettings.liked(context)[7] : 0;
+        AutoSettings.like(context, 7);
+        AutoSettings.like(context, 7);
+        assertEquals(before + 2, AutoSettings.liked(context)[7]);
     }
 
     @Test
