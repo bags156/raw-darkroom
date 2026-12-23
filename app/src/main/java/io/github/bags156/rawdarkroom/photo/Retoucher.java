@@ -17,6 +17,8 @@ public final class Retoucher {
 
     /** How much of the repair to do. The looks do the rest. */
     static final float REPAIR = 0.8f;
+    /** So much darker on average, in steps of lightness, a repair may make an ordinary photo. */
+    private static final double DARKER = 3;
     /** Longest side of the maps of a photo. */
     private static final int MAP = 512;
     /** How far around a place counts when maps are fitted to edges, as a share of the photo. */
@@ -92,11 +94,15 @@ public final class Retoucher {
         final float[][] areas;
         final float[] skin;
         final float[] light;
+        /** How pale each place is, 1 or less: a sky that is deep already need not get deeper. */
+        final float[] pale;
+        /** How much of the repair to do. */
+        private float repair = REPAIR;
         private Library library;
         private Library.Match match;
 
         private Plan(float[] said, float skinLightness, int width, int height, float[][] areas,
-                float[] skin, float[] light) {
+                float[] skin, float[] light, float[] pale) {
             this.said = said;
             this.skinLightness = skinLightness;
             this.width = width;
@@ -104,6 +110,7 @@ public final class Retoucher {
             this.areas = areas;
             this.skin = skin;
             this.light = light;
+            this.pale = pale;
         }
 
         /** What is in the photo, in a word or two; empty if that is not clear. */
@@ -157,6 +164,13 @@ public final class Retoucher {
         return look.number;
     }
 
+    /** The fingerprint of a photo, to compare with those of {@link Words}. Has length one. */
+    public float[] mark(Picture photo, Space space, Rows rows) throws InterruptedException {
+        float[][] seen = Grid.small(photo, Eye.SIDE, Eye.SIDE, rows);
+        space.toSrgb(seen);
+        return eye.mark(seen, rows);
+    }
+
     /** Looks at a photo and finds the looks for it. */
     public Plan study(Picture photo, Space space, Rows rows) throws InterruptedException {
         final int side = Eye.SIDE;
@@ -184,7 +198,24 @@ public final class Retoucher {
         int reach = (int) Math.max(1, Math.round(REACH * Math.max(w, h)));
         float[][] areas = fit(sight, small, w, h, reach, 1e-3, 0, rows);
         float[] skin = Grid.blur(skin(lab, areas), w, h, Math.max(w, h) / 500.0, rows);
-        Plan plan = new Plan(said, Taste.skinLightness(stats), w, h, areas, skin, lab[0]);
+        // What is taken for a sky but is a deep blue already, such as a screen or a painted wall, must
+        // not get deeper.
+        float[] pale = new float[w * h];
+        for (int i = 0; i < pale.length; i++) {
+            pale[i] = clamp((70f - (float) Math.hypot(lab[1][i], lab[2][i])) / 25f);
+        }
+        Plan plan = new Plan(said, Taste.skinLightness(stats), w, h, areas, skin, lab[0], pale);
+
+        // A repair may deepen a sky, but not make the photo as a whole dark.
+        double before = 0;
+        for (float v : plan.light) {
+            before += v / plan.light.length;
+        }
+        double darker = before - lightAfter(plan);
+        double allowed = DARKER + Math.max(0, before - 60) * 0.4;
+        if (darker > allowed) {
+            plan.repair *= (float) (allowed / darker);
+        }
 
         // The looks start from the repaired photo, so that is what has to be measured.
         final int[] px = new int[side * side];
@@ -238,6 +269,24 @@ public final class Retoucher {
         return skin;
     }
 
+    /** How light the photo is on average once it is repaired. */
+    private static double lightAfter(Plan plan) {
+        float[] e = Edit.of(plan.said, plan.repair, plan.skinLightness, 1f);
+        Edit.Curve curve = new Edit.Curve(e);
+        int n = plan.light.length;
+        double sum = 0;
+        for (int i = 0; i < n; i++) {
+            float v = plan.skin[i] * e[Edit.SKIN];
+            for (int k = 0; k < Eye.AREAS; k++) {
+                float more = e[Edit.AREA + 4 * k];
+                v += plan.areas[k][i] * (k == 0 && more < 0f ? more * plan.pale[i] : more);
+            }
+            float l = curve.at(plan.light[i]);
+            sum += l + clamp(l / 16f) * clamp((100f - l) / 14f) * v;
+        }
+        return sum / n;
+    }
+
     /**
      * Edits a photo.
      *
@@ -247,7 +296,7 @@ public final class Retoucher {
     public static void apply(final Plan plan, final Look look, final float strength,
             final Picture photo, Space space, Rows rows, final Picture.Sink sink)
             throws InterruptedException {
-        final float[] e = Edit.of(plan.said, REPAIR, plan.skinLightness, 1f);
+        final float[] e = Edit.of(plan.said, plan.repair, plan.skinLightness, 1f);
         final Edit.Curve curve = new Edit.Curve(e);
         final int w = photo.width();
         final int h = photo.height();
@@ -265,7 +314,8 @@ public final class Retoucher {
             lighter[i] = plan.skin[i] * e[Edit.SKIN];
             for (int k = 0; k < Eye.AREAS; k++) {
                 float share = plan.areas[k][i];
-                lighter[i] += share * e[Edit.AREA + 4 * k];
+                float more = e[Edit.AREA + 4 * k];
+                lighter[i] += share * (k == 0 && more < 0f ? more * plan.pale[i] : more);
                 contrast[i] += share * e[Edit.AREA + 4 * k + 1];
                 colour[i] += share * e[Edit.AREA + 4 * k + 2];
                 hue[i] += share * e[Edit.AREA + 4 * k + 3];
@@ -437,7 +487,8 @@ public final class Retoucher {
                         cos = (1f - v2 * (0.5f - v2 * (1f / 24f))) * gain;
                         sin = v * (1f - v2 * (1f / 6f)) * gain;
                         q = (int) (n * Look.FINE);
-                        float reds = look.red[q] * tint;
+                        float clean = 1f - 0.75f * skin;
+                        float reds = look.red[q] * clean;
                         if (reds > 0f && rb < 4f) {
                             // Warmth turns blue into purple, so skies and blue things take little.
                             float blue = rb < -12f ? 1f : (rb < 0f ? rb * (-1f / 12f) : 0f);
@@ -445,7 +496,7 @@ public final class Retoucher {
                             reds *= 1f - 0.85f * (cold > 1f ? 1f : cold) * (blue > sky ? blue : sky);
                         }
                         float a = ra * cos - rb * sin + reds;
-                        rb = ra * sin + rb * cos + look.yellow[q] * tint;
+                        rb = ra * sin + rb * cos + look.yellow[q] * clean;
                         ra = a;
                     }
 

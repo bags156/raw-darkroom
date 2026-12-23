@@ -103,10 +103,12 @@ public class SettingsActivity extends Activity
         list.addView(Ui.text(this, "The looks come from 25,000 photos by photographers. For each "
                 + "photo you open, the app finds the ones most like it and works out how to give "
                 + "yours the same look. It also remembers which looks you save, and moves those "
-                + "up.\n\nEverything happens on this phone. Copies go to your gallery, in "
+                + "up.\n\nSearching works the same way: the app looks at each photo once and "
+                + "remembers what is in it, where it was taken and when.\n\n"
+                + "Everything happens on this phone. Copies go to your gallery, in "
                 + Media.OUTPUT_FOLDER + ". Your originals are never changed.",
                 14, Ui.TEXT_2, false), Ui.matchWidth(this, 4));
-        list.addView(Ui.text(this, "Version " + version(), 13, Ui.TEXT_3, false),
+        list.addView(Ui.text(this, "Version " + version() + "\nPlace names: GeoNames, CC BY 4.0", 13, Ui.TEXT_3, false),
                 Ui.matchWidth(this, 20));
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {

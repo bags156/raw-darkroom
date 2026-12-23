@@ -83,7 +83,7 @@ public class LookTest {
             room[2][i] = 12 + 10 * (random.nextFloat() - 0.5f);
         }
         float[] none = new float[Look.SIZE];
-        assertEquals(0f, Library.dull(new Look("same", 0, none, LIGHT, none), room), 0.05f);
+        assertEquals(0f, Library.dull(new Look("same", 0, none, LIGHT, none), room, 0f), 0.05f);
         for (int kind = 0; kind < 3; kind++) {
             float[] goal = new float[Look.SIZE];
             for (int i = 0; i < Look.SIZE; i++) {
@@ -95,7 +95,7 @@ public class LookTest {
                     goal[i] = 3f;
                 }
             }
-            float is = Library.dull(new Look("less", 0, goal, LIGHT, none), room);
+            float is = Library.dull(new Look("less", 0, goal, LIGHT, none), room, 0f);
             assertTrue("kind " + kind + ": " + is, is > 0.4f);
         }
     }

@@ -15,6 +15,8 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Size;
 
+import io.github.bags156.rawdarkroom.search.Finder;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -113,15 +115,37 @@ public final class Media {
     }
 
     /** One photo of the phone's library. */
-    public static final class Item {
+    public static final class Item implements Finder.Photo {
         public final Uri uri;
         public final long id;
         public final String name;
+        /** When it was changed last, in seconds. */
+        public final long changed;
+        private final long taken;
+        private final String folder;
 
-        Item(Uri uri, long id, String name) {
+        Item(Uri uri, long id, String name, long changed, long taken, String folder) {
             this.uri = uri;
             this.id = id;
             this.name = name;
+            this.changed = changed;
+            this.taken = taken;
+            this.folder = folder;
+        }
+
+        @Override
+        public long id() {
+            return id;
+        }
+
+        @Override
+        public long taken() {
+            return taken;
+        }
+
+        @Override
+        public String folder() {
+            return folder;
         }
     }
 
@@ -134,7 +158,9 @@ public final class Media {
         List<Item> list = new ArrayList<>();
         Uri images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
         String path = MediaStore.MediaColumns.RELATIVE_PATH;
-        String[] columns = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME};
+        String[] columns = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME};
         String where = edited ? path + " LIKE ?"
                 : path + " NOT LIKE ? AND " + path + " NOT LIKE '%Screenshots%'";
         try (Cursor c = resolver.query(images, columns, where, new String[] {OUTPUT_PATH + "%"},
@@ -143,13 +169,25 @@ public final class Media {
             while (c != null && c.moveToNext()) {
                 long id = c.getLong(0);
                 String name = c.getString(1);
+                long taken = c.isNull(3) || c.getLong(3) <= 0 ? c.getLong(4) * 1000 : c.getLong(3);
                 list.add(new Item(ContentUris.withAppendedId(images, id), id,
-                        name == null ? "photo" : name));
+                        name == null ? "photo" : name, c.getLong(2), taken, c.getString(5)));
             }
         } catch (RuntimeException ignored) {
             // Without access there is nothing to list.
         }
         return list;
+    }
+
+    /** Where a photo was taken, as latitude and longitude, or null if it does not say. */
+    public static float[] location(ContentResolver resolver, Uri uri) {
+        // Without this Android blanks the location. It needs ACCESS_MEDIA_LOCATION.
+        try (InputStream in = resolver.openInputStream(MediaStore.setRequireOriginal(uri))) {
+            float[] where = new float[2];
+            return in != null && new ExifInterface(in).getLatLong(where) ? where : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /** True if the bitmap's pixels are Display P3 rather than sRGB. */

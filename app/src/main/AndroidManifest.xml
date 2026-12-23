@@ -5,13 +5,13 @@
         No Internet permission: photos never leave the phone.
 
         Photos that are chosen one by one or shared need no permission. Photo access is needed to
-        show all photos on the home screen and to edit new ones automatically.
+        show and search all photos on the home screen and to edit new ones automatically.
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- Keeps the photo's location in the improved copy. -->
+    <!-- Keeps the photo's location in the edited copy, and finds photos by place. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <!-- Re-arms automatic conversion after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -29,7 +29,8 @@
             android:name=".HomeActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="true"
-            android:launchMode="singleTop" />
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
 
         <!-- Up to version 0.9 the app was a camera that opened here. Icons on home screens point
              to this name, so it stays, or they would disappear. -->
@@ -75,6 +76,11 @@
 
         <service
             android:name=".auto.AutoConvert"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".search.Indexer"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
