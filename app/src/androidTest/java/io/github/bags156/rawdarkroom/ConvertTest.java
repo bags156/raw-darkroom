@@ -99,7 +99,7 @@ public class ConvertTest {
         Uri source = save(before);
         assertTrue("the test photo is HDR", Media.decode(resolver, source, 0).hasGainmap());
 
-        Uri copy = Converter.convert(resolver, source, "IMG_1.jpg", 0, 1f);
+        Uri copy = Converter.convert(resolver, source, "IMG_1.jpg", 0, 1f, null);
         Bitmap after = Media.decode(resolver, copy, 0);
         assertEquals(W, after.getWidth());
         assertEquals(H, after.getHeight());
@@ -109,8 +109,7 @@ public class ConvertTest {
         assertTrue("the sky stays blue: " + sky[0] + " " + sky[2], sky[2] - sky[0] > 108);
         int[] red = numbers(after, 1050, 780);
         assertTrue("strong red is not cut off: " + red[0] + " " + red[1], red[0] - red[1] > 185);
-        int[] ground = numbers(after, 400, 600);
-        assertTrue("the ground gets lighter: " + ground[1], ground[1] > 82);
+        assertTrue("the sky gets deeper: " + sky[0], sky[0] < 80);
 
         try (InputStream in = resolver.openInputStream(copy)) {
             ExifInterface exif = new ExifInterface(in);
@@ -122,23 +121,22 @@ public class ConvertTest {
     }
 
     @Test
-    public void noStrengthChangesNothingAndHalfLandsBetween() throws Exception {
+    public void noStrengthChangesNothingAndMoreChangesMore() throws Exception {
         Uri source = save(photo(ColorSpace.get(ColorSpace.Named.SRGB)));
-        int[][] ground = new int[3][];
-        float[] strengths = {0f, 0.5f, 1f};
-        for (int i = 0; i < 3; i++) {
-            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, strengths[i]);
+        // How much red there is in the sky: less, the deeper it gets.
+        double[] red = new double[4];
+        float[] strengths = {0f, 0.5f, 1f, 1.5f};
+        for (int i = 0; i < red.length; i++) {
+            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, strengths[i], null);
             assertNotNull(copy);
             Bitmap b = Media.decode(resolver, copy, 0);
-            long sum = 0;
             for (int x = 300; x < 500; x++) {
-                sum += numbers(b, x, 600)[1];
+                red[i] += numbers(b, x, 200)[0] / 200.0;
             }
-            ground[i] = new int[] {(int) (sum / 200)};
         }
-        assertEquals(75, ground[0][0], 2);
-        assertTrue(ground[2][0] > ground[0][0] + 6);
-        assertEquals((ground[0][0] + ground[2][0]) / 2f, ground[1][0], 2);
+        assertEquals(90, red[0], 2);
+        assertTrue(Arrays.toString(red), red[1] < red[0] - 5 && red[2] < red[1] - 5);
+        assertTrue(Arrays.toString(red), red[3] < red[2] - 3);
     }
 
     @Test

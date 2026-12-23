@@ -12,6 +12,9 @@ public final class AutoSettings {
 
     public static final String FILE = "natural_colour";
 
+    /** The strongest edit there is; 1 is what suits a photo. */
+    public static final float MOST_STRENGTH = 1.5f;
+
     static final String KEY_ENABLED = "enabled";
     static final String KEY_STRENGTH = "strength";
     /** Camera photos added to the library at or after this time (seconds) are converted. */
@@ -45,7 +48,8 @@ public final class AutoSettings {
     }
 
     public static void setStrength(Context context, float strength) {
-        prefs(context).edit().putFloat(KEY_STRENGTH, Math.max(0f, Math.min(1f, strength))).apply();
+        prefs(context).edit()
+                .putFloat(KEY_STRENGTH, Math.max(0f, Math.min(MOST_STRENGTH, strength))).apply();
     }
 
     static long since(Context context) {
