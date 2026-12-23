@@ -100,7 +100,8 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    taken out first. Leftover colour blotches are cleaned (both colour axes together, so hues do not
    shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
    noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
-   bright ones by region, but only as far as the scene needs it.
+   bright ones by region, but only as far as the scene needs it. In a dim room, light things are
+   still made to look light, and a black corner does not lighten the rest along with it.
 5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
    gentler in harsh light, calmer in lamp light and where colours are already vivid), then an Ultra HDR gain map, so
    real highlights glow on an HDR screen (Android 14 and later).

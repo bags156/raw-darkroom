@@ -81,13 +81,24 @@ public final class Finisher {
     private static final double MID_NIGHT = 58;
     private static final double LOW_DAY = 45;
     private static final double LOW_NIGHT = 16;
+    /** In a dim room, light things should still look light: the brightest 2% get to here. */
+    private static final double BRIGHT_ROOM = 178;
+    /** Most stops of light to add for that. */
+    private static final double MOST_FOR_BRIGHT = 1.2;
+    /** Most stops that opening the shadows may brighten the middle of a dim picture by. */
+    private static final double MOST_MIDDLE_RISE = 0.75;
+
+    /** The linear light that the look will show as {@code display}. */
+    private double levelOf(double display) {
+        double v = style.look == null ? display : style.look.before(display);
+        return Curves.decodeExact(v / 255);
+    }
 
     /** The brightness, in stops, that the look and the S-curve will show as {@code display}. */
     private double stopsOf(double display) {
-        double v = style.look == null ? display : style.look.before(display);
         double lo = 0;
         double hi = 1;
-        double want = Curves.decodeExact(v / 255);
+        double want = levelOf(display);
         for (int i = 0; i < 24; i++) {
             double mid = 0.5 * (lo + hi);
             if (contrast(style, mid) < want) {
@@ -789,17 +800,30 @@ public final class Finisher {
         if (faceShare > 0.002f) {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
         }
-        exposure = (float) Math.pow(2, ev);
-        // The brightest part of the scene becomes white. Where nothing reaches it, the bright
-        // tones are stretched part of the way, or paper and clouds would look grey.
-        double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, p997 + ev) * 1.06));
-        if (white < 1.0) {
-            white = 1.0 - (1.0 - white) * Math.min(1.0, 0.9 * style.toneMatch) * (1.0 - 0.7 * night);
+        if (style.dim > 0f) {
+            // A lamp-lit room is dim, not grey. Both our aim for the middle and the phone's own
+            // frames can leave it so dark that nothing in it looks white.
+            double top = percentile(sorted, 0.98);
+            double bright = levelOf(BRIGHT_ROOM);
+            double enough = levelOf(MID_DAY);
+            double most = ev + MOST_FOR_BRIGHT * style.dim;
+            while (ev < most && toneOf(Math.pow(2, top + ev), 0, whiteFor(p997 + ev), 0) < bright
+                    && toneOf(Math.pow(2, centre + ev), 0, whiteFor(p997 + ev), 0) < enough) {
+                ev += 0.04;
+            }
         }
+        exposure = (float) Math.pow(2, ev);
+        double white = whiteFor(p997 + ev);
         // Open the shadows as far as such a scene is expected to show them. This acts on areas,
         // not on pixels, so texture inside them keeps its contrast.
         double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * night) - (p10 + ev);
         double lift = Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
+        // One black corner must not wash out a whole dim room, though: that is what a fireplace
+        // or a dark doorway would do, by opening the middle tones along with it.
+        double rise = opening(centre + ev);
+        if (lift * rise > MOST_MIDDLE_RISE) {
+            lift += style.dim * (MOST_MIDDLE_RISE / rise - lift);
+        }
         result.exposureStops = (float) ev;
         result.shadowLift = (float) lift;
         result.white = (float) white;
@@ -929,14 +953,27 @@ public final class Finisher {
         return n == 0 ? 0f : (float) (sum / n);
     }
 
+    /**
+     * The brightest part of the scene becomes white. Where nothing reaches it, the bright tones
+     * are stretched part of the way, or paper and clouds would look grey.
+     *
+     * @param brightest in stops, after exposure
+     */
+    private double whiteFor(double brightest) {
+        double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, brightest) * 1.06));
+        return white >= 1.0 ? white : 1.0 - (1.0 - white) * Math.min(1.0, 0.9 * style.toneMatch)
+                * (1.0 - 0.7 * style.night);
+    }
+
+    /** How much of the shadow lift a brightness gets: none from the mid-tones up or in true black. */
+    private static double opening(double stops) {
+        double t = clamp01((-1.4 - stops) / 3.2);
+        return t * t * (3 - 2 * t) * clamp01((stops + 11) / 3.5);
+    }
+
     /** Linear light in (after exposure), linear light out, 0..1. Rising throughout. */
     private double toneOf(double x, double lift, double white, double black) {
-        // Shadow lift, fading out towards the mid-tones and again towards true black.
-        double stops = Math.log(Math.max(1e-9, x)) / Math.log(2);
-        double t = clamp01((-1.4 - stops) / 3.2);
-        t = t * t * (3 - 2 * t);
-        double deep = clamp01((stops + 11) / 3.5);
-        x *= Math.pow(2, lift * t * deep);
+        x *= Math.pow(2, lift * opening(Math.log(Math.max(1e-9, x)) / Math.log(2)));
         // Highlights: straight up to the knee, then a smooth roll-off that lands white on 1.
         final double knee = 0.42;
         if (white > 1.0 && x > knee) {
