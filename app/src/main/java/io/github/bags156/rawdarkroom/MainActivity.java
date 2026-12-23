@@ -121,6 +121,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // New Android versions always draw behind the bars; do the same on older ones.
+        getWindow().setDecorFitsSystemWindows(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

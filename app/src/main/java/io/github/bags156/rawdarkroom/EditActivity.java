@@ -73,6 +73,8 @@ public class EditActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // New Android versions always draw behind the bars; do the same on older ones.
+        getWindow().setDecorFitsSystemWindows(false);
         List<Uri> photos = photosIn(getIntent());
         if (photos.isEmpty()) {
             finish();

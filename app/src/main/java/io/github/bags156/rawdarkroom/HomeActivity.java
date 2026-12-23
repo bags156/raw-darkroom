@@ -50,7 +50,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The home screen: open photos, improve new ones by themselves, how strong, and what was improved
+ * The home screen: open photos, improve new ones automatically, how strong, and what was improved
  * lately. The RAW darkroom is one tap away.
  */
 public class HomeActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -98,6 +98,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // New Android versions always draw behind the bars; do the same on older ones.
+        getWindow().setDecorFitsSystemWindows(false);
 
         FrameLayout root = new FrameLayout(this);
         // Keeps the text from running into the clock when the page is scrolled.
@@ -127,7 +129,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         content.addView(Ui.overline(this, "Raw Darkroom"));
         TextView title = Ui.text(this, "Better photos", 32, Ui.TEXT, true);
         content.addView(title, Ui.matchWidth(this, 4));
-        TextView subtitle = Ui.text(this, "Open a photo and its light, colour and detail are "
+        TextView subtitle = Ui.text(this, "Open a photo and its light, color and detail are "
                 + "improved to suit it.", 15, Ui.TEXT_2, false);
         content.addView(subtitle, Ui.matchWidth(this, 6));
 
@@ -163,7 +165,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         emptyCard = Ui.card(this);
         emptyCard.addView(Ui.text(this, "Your photos show up here", 17, Ui.TEXT, true));
         TextView emptyText = Ui.text(this, "Open one above, share one to Raw Darkroom from your "
-                + "gallery, or have new photos improved by themselves below.",
+                + "gallery, or have new photos improved automatically below.",
                 14, Ui.TEXT_2, false);
         emptyCard.addView(emptyText, Ui.matchWidth(this, 6));
         content.addView(emptyCard, Ui.matchWidth(this, 22));
@@ -174,7 +176,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(Ui.text(this, "Improve new photos by themselves", 17, Ui.TEXT, true));
+        labels.addView(Ui.text(this, "Improve new photos automatically", 17, Ui.TEXT, true));
         LinearLayout statusRow = row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusDot = new View(this);
@@ -188,7 +190,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.addView(labels, weighted());
         autoSwitch = new Switch(this);
         Ui.tint(autoSwitch);
-        autoSwitch.setContentDescription("Improve new photos from your camera by themselves");
+        autoSwitch.setContentDescription("Improve new photos from your camera automatically");
         autoSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (!updatingSwitch) {
                 onSwitch(checked);
@@ -266,7 +268,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         // Actions.
         TextView darkroom = Ui.button(this, "Open the RAW darkroom", false);
         darkroom.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)));
-        content.addView(darkroom, Ui.matchWidth(this, 10));
+        content.addView(darkroom, Ui.matchWidth(this, 24));
 
         TextView footer = Ui.text(this, "Improved copies are saved to Pictures/"
                 + Media.OUTPUT_FOLDER + ". Your originals are never changed.",

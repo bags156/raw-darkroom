@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ColorSpace;
@@ -18,10 +20,13 @@ import android.provider.MediaStore;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -33,8 +38,9 @@ public class ConvertTest {
     private static final int W = 1200;
     private static final int H = 900;
 
-    private final ContentResolver resolver =
-            InstrumentationRegistry.getInstrumentation().getTargetContext().getContentResolver();
+    private final Context context =
+            InstrumentationRegistry.getInstrumentation().getTargetContext();
+    private final ContentResolver resolver = context.getContentResolver();
 
     /** A sky above grass, with a red patch as strong as a Display P3 screen can show. */
     private static Bitmap photo(ColorSpace space) {
@@ -133,5 +139,21 @@ public class ConvertTest {
         assertEquals(75, ground[0][0], 2);
         assertTrue(ground[2][0] > ground[0][0] + 6);
         assertEquals((ground[0][0] + ground[2][0]) / 2f, ground[1][0], 2);
+    }
+
+    @Test
+    public void severalSharedPhotosAreAllImproved() throws Exception {
+        Bitmap b = photo(ColorSpace.get(ColorSpace.Named.SRGB));
+        ArrayList<Uri> photos = new ArrayList<>(Arrays.asList(save(b), save(b), save(b)));
+        int before = AutoSettings.convertedCount(context);
+        context.startActivity(new Intent(Intent.ACTION_SEND_MULTIPLE)
+                .setClass(context, EditActivity.class).setType("image/jpeg")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, photos)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        for (int i = 0; i < 60 && AutoSettings.convertedCount(context) < before + 3; i++) {
+            Thread.sleep(500);
+        }
+        assertEquals(before + 3, AutoSettings.convertedCount(context));
+        assertEquals(photos.get(2), AutoSettings.history(context).get(0).source);
     }
 }

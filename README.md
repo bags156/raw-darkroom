@@ -5,7 +5,7 @@ detail are improved to suit it; one slider says how much of that to keep.
 
 - **Open a photo**, or share one to the app from your gallery. Compare before and after, save a
   full-size copy, or share it.
-- **New photos by themselves.** If you like, every photo you take with your camera gets an improved
+- **New photos automatically.** If you like, every photo you take with your camera gets an improved
   copy a few seconds later.
 - **The RAW darkroom.** Develop RAW (DNG) files, with sliders for the ones that need a nudge.
 
@@ -48,9 +48,9 @@ What happens to a photo (`photo/Finisher.java`, about a second for 12 megapixels
 
 Display P3 photos keep their wide colours, and Ultra HDR photos their brighter highlights.
 
-## New photos by themselves
+## New photos automatically
 
-Turn on **Improve new photos by themselves** and allow access to all photos. Android starts the app
+Turn on **Improve new photos automatically** and allow access to all photos. Android starts the app
 for a moment whenever the photo library changes (`auto/AutoConvert.java`); there is no notification
 and nothing keeps running. A photo is left alone for 8 seconds first, because the camera may still
 be working on it. On ColorOS, also turn on Auto launch and Allow background activity for the app, or

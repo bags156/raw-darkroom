@@ -92,22 +92,11 @@ for photo in portrait shade coffee cat; do
   sleep 1
 done
 
-# Several at once, as from a gallery's Share menu.
-ids=$(adb shell content query --uri content://media/external/images/media --projection _id \
-  --where "\"_display_name in ('coffee.jpg','cat.jpg') and relative_path='Pictures/Test/'\"" \
-  | sed -nE 's/.*_id=([0-9]+).*/content:\/\/media\/external\/images\/media\/\1/p' | tr -d '\r' | paste -sd,)
-before=$(count)
-adb shell am start -W -a android.intent.action.SEND_MULTIPLE -t image/jpeg \
-  --eual android.intent.extra.STREAM "$ids" --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
-wait_more $((before + 1)) && echo "several: saved" || fail "several photos: $(count) saved, there were $before"
-sleep 2
-screen home-several
-
 # New photos from the camera, by themselves.
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
 sleep 2
-if tap "Improve new photos from your camera by themselves"; then
+if tap "Improve new photos from your camera automatically"; then
   sleep 3
   before=$(count)
   adb push test-photos/coffee.jpg /sdcard/DCIM/Camera/IMG_20261003_123456.jpg > /dev/null

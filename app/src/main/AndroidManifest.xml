@@ -5,7 +5,7 @@
         No Internet permission: photos never leave the phone.
 
         Photos that are opened or shared need no permission. Photo access is only needed to
-        improve new photos by themselves.
+        improve new photos automatically.
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission

@@ -46,6 +46,8 @@ public class CompareActivity extends Activity {
     @SuppressWarnings("deprecation") // The typed getParcelableExtra overload needs API 33.
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // New Android versions always draw behind the bars; do the same on older ones.
+        getWindow().setDecorFitsSystemWindows(false);
         Intent intent = getIntent();
         final Uri source = intent.getParcelableExtra(EXTRA_SOURCE);
         output = intent.getParcelableExtra(EXTRA_OUTPUT);
