@@ -13,36 +13,46 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
+import io.github.bags156.rawdarkroom.photo.Look;
 import io.github.bags156.rawdarkroom.photo.Retoucher;
-import io.github.bags156.rawdarkroom.ui.CompareView;
-import io.github.bags156.rawdarkroom.ui.Preview;
+import io.github.bags156.rawdarkroom.ui.LookStrip;
+import io.github.bags156.rawdarkroom.ui.PhotoView;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Opens a photo, improves it at once and shows both versions. One slider makes the edit weaker or
- * stronger; Save writes a full-size copy. Reached from the home screen, and from the Share
+ * Edits one photo: finds photos like it, shows it in the looks photographers gave those, with the
+ * best match chosen, and saves a full-size copy. Reached from the home screen, and from the Share
  * and Edit menus of other apps.
  */
 public class EditActivity extends Activity {
 
     /** Longest side of the photo on the screen, in pixels. */
     private static final int VIEW_SIZE = 2400;
+    /** Looks to choose from, besides the original and black and white. */
+    private static final int LOOKS = 9;
+    /** Looks kept at screen size, so that going back to one is immediate. */
+    private static final int KEPT = 4;
 
     /** Saving goes on when the screen is left. */
     private static final ExecutorService SAVING = Executors.newSingleThreadExecutor();
@@ -50,23 +60,35 @@ public class EditActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newSingleThreadExecutor();
 
-    private CompareView compare;
-    private Preview preview;
-    private TextView message;
-    private TextView amount;
+    private PhotoView view;
+    private TextView pill;
+    private TextView headline;
+    private TextView detail;
+    private LookStrip strip;
+    private View strengthRow;
     private SeekBar bar;
-    private TextView save;
+    private TextView amount;
     private TextView share;
+    private TextView save;
 
     private Uri source;
     private String name = "photo";
-    /** What to do with this photo; the same on the screen and in the copy. */
+    private Bitmap original;
+    /** The same photo, never on the screen, to edit from. */
+    private Bitmap raw;
     private Retoucher.Plan plan;
+    /** What the strip shows; the original, first, is null. */
+    private final List<Look> looks = new ArrayList<>();
+    private int picked;
     private boolean ready;
+    private boolean busy;
+    private boolean hinted;
+    private final LinkedHashMap<Integer, Bitmap> kept = new LinkedHashMap<>(8, 0.75f, true);
+
     private boolean saving;
-    /** The saved copy, and the slider's position it was saved with. */
+    /** The saved copy, and the look and strength it was saved with. */
     private Uri output;
-    private int outputAmount = -1;
+    private String outputOf;
 
     /** Opens one photo of this app's own choosing. */
     static Intent intent(Context context, Uri photo) {
@@ -151,54 +173,84 @@ public class EditActivity extends Activity {
         final LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView close = Ui.link(this, "Close");
-        close.setTextColor(Color.WHITE);
+        ImageView close = Ui.icon(this, R.drawable.ic_close, "Close");
         close.setOnClickListener(v -> finish());
         top.addView(close);
-        TextView title = Ui.text(this, name, 14, Ui.TEXT_2, false);
-        title.setSingleLine(true);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        title.setGravity(Gravity.END);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        titleLp.leftMargin = Ui.dp(this, 24);
-        top.addView(title, titleLp);
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        share = Ui.link(this, "Share");
+        share.setTextSize(15);
+        share.setTextColor(Ui.TEXT);
+        int side = Ui.dp(this, 18);
+        share.setPadding(side, Ui.dp(this, 12), side, Ui.dp(this, 12));
+        share.setOnClickListener(v -> save(true));
+        top.addView(share);
+        save = Ui.button(this, "Save", true);
+        save.setMinHeight(Ui.dp(this, 42));
+        save.setMinWidth(Ui.dp(this, 88));
+        save.setOnClickListener(v -> save(false));
+        top.addView(save);
         root.addView(top, Ui.matchWidth());
 
         FrameLayout middle = new FrameLayout(this);
-        compare = new CompareView(this);
-        compare.setLabels("Original", "Improved");
-        preview = new Preview(compare, work);
-        middle.addView(compare, new FrameLayout.LayoutParams(
+        view = new PhotoView(this);
+        view.setListener(holding -> {
+            if (holding) {
+                hinted = true;
+                say("Original");
+            } else {
+                say(null);
+            }
+        });
+        middle.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        message = Ui.text(this, "Opening…", 14, Color.WHITE, true);
-        int px = Ui.dp(this, 16);
-        int py = Ui.dp(this, 9);
-        message.setPadding(px, py, px, py);
-        message.setBackground(Ui.rounded(Color.argb(190, 20, 20, 20), 0, 20, this));
-        middle.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        pill = Ui.pill(this);
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        pillLp.bottomMargin = Ui.dp(this, 14);
+        pillLp.leftMargin = Ui.dp(this, 16);
+        pillLp.rightMargin = Ui.dp(this, 16);
+        middle.addView(pill, pillLp);
         root.addView(middle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         final LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.HORIZONTAL);
-        labels.addView(Ui.text(this, "Strength", 15, Ui.TEXT, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        amount = Ui.text(this, "", 15, Ui.TEXT_2, true);
-        labels.addView(amount);
-        bottom.addView(labels, Ui.matchWidth());
+        bottom.setBackgroundColor(Ui.BG);
+        final int pad = Ui.dp(this, 16);
+        headline = Ui.text(this, "", 17, Ui.TEXT, true);
+        headline.setSingleLine(true);
+        LinearLayout.LayoutParams textLp = Ui.matchWidth();
+        textLp.setMargins(pad, pad, pad, 0);
+        bottom.addView(headline, textLp);
+        detail = Ui.text(this, "", 13.5f, Ui.TEXT_2, false);
+        LinearLayout.LayoutParams detailLp = Ui.matchWidth();
+        detailLp.setMargins(pad, Ui.dp(this, 1), pad, 0);
+        bottom.addView(detail, detailLp);
+
+        strip = new LookStrip(this);
+        strip.setPadding(pad, 0, pad, 0);
+        strip.setListener(this::pick);
+        LinearLayout.LayoutParams stripLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 124));
+        stripLp.topMargin = Ui.dp(this, 12);
+        bottom.addView(strip, stripLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(pad, Ui.dp(this, 6), pad, 0);
+        row.addView(Ui.text(this, "Strength", 13.5f, Ui.TEXT_2, false));
         bar = new SeekBar(this);
-        bar.setMax(Math.round(100 * AutoSettings.MOST_STRENGTH));
+        bar.setMax(100);
+        bar.setProgress(100);
         Ui.tint(bar);
-        bar.setContentDescription("How strong the edit is");
+        bar.setContentDescription("How strong the look is");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
                 amount.setText(String.format(Locale.US, "%d%%", progress));
-                preview.set(progress);
+                view.setMix(progress / 100f);
                 showButtons();
             }
 
@@ -210,44 +262,39 @@ public class EditActivity extends Activity {
             public void onStopTrackingTouch(SeekBar b) {
             }
         });
-        bottom.addView(bar, Ui.matchWidth(this, 8));
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        share = Ui.button(this, "Share", false);
-        share.setOnClickListener(v -> save(true));
-        save = Ui.button(this, "Save copy", true);
-        save.setOnClickListener(v -> save(false));
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        half2.leftMargin = Ui.dp(this, 10);
-        buttons.addView(share, half);
-        buttons.addView(save, half2);
-        bottom.addView(buttons, Ui.matchWidth(this, 14));
+        row.addView(bar, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+        amount = Ui.text(this, "100%", 13.5f, Ui.TEXT_2, false);
+        amount.setGravity(Gravity.END);
+        amount.setMinWidth(Ui.dp(this, 40));
+        row.addView(amount);
+        strengthRow = row;
+        bottom.addView(row, Ui.matchWidth());
         root.addView(bottom, Ui.matchWidth());
 
-        final int pad = Ui.dp(this, 16);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets bars = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            top.setPadding(pad + bars.left, Ui.dp(this, 6) + bars.top, pad + bars.right,
-                    Ui.dp(this, 6));
-            bottom.setPadding(pad + bars.left, pad, pad + bars.right, pad + bars.bottom);
+            top.setPadding(Ui.dp(this, 6) + bars.left, Ui.dp(this, 6) + bars.top,
+                    pad + bars.right, Ui.dp(this, 6));
+            bottom.setPadding(bars.left, 0, bars.right, Ui.dp(this, 8) + bars.bottom);
             return insets;
         });
         setContentView(root);
-        bar.setProgress(Math.round(100 * AutoSettings.strength(this)));
-        amount.setText(String.format(Locale.US, "%d%%", bar.getProgress()));
+        say(null);
+        headline.setText("Opening…");
+        detail.setText(" ");
+        strip.showPlaceholders(5);
         showButtons();
     }
 
     private void showButtons() {
-        boolean kept = output != null && outputAmount == bar.getProgress();
-        save.setText(saving ? "Saving…" : (kept ? "Saved" : "Save copy"));
-        enable(save, ready && !saving && !kept);
-        enable(share, ready && !saving);
-        bar.setEnabled(ready && !saving);
+        boolean done = output != null && choice().equals(outputOf);
+        save.setText(saving ? "Saving…" : (done ? "Saved" : "Save"));
+        enable(save, ready && picked > 0 && !saving && !done);
+        enable(share, ready && picked > 0 && !saving);
+        boolean on = ready && picked > 0 && !saving;
+        bar.setEnabled(on);
+        strengthRow.setAlpha(on ? 1f : 0.4f);
     }
 
     private static void enable(TextView button, boolean on) {
@@ -256,65 +303,201 @@ public class EditActivity extends Activity {
     }
 
     private void say(String text) {
-        message.setText(text);
-        message.setVisibility(text == null ? android.view.View.GONE : android.view.View.VISIBLE);
+        pill.removeCallbacks(hush);
+        pill.setText(text);
+        pill.setVisibility(text == null ? View.GONE : View.VISIBLE);
+    }
+
+    private final Runnable hush = () -> say(null);
+
+    private void sayBriefly(String text) {
+        say(text);
+        pill.postDelayed(hush, 2_600);
     }
 
     // ------------------------------------------------------------------------------ Opening
 
     private void load() {
         final ContentResolver resolver = getContentResolver();
-        final int strength = bar.getProgress();
         work.execute(() -> {
             try {
-                final Bitmap before = Media.decode(resolver, source, VIEW_SIZE);
-                ui.post(() -> {
-                    if (!isDestroyed()) {
-                        compare.setLabels("Original", "Original");
-                        compare.setImages(null, before);
-                        say("Improving…");
-                    }
+                final Bitmap photo = Media.decode(resolver, source, VIEW_SIZE);
+                final Bitmap copy = copy(photo);
+                show(() -> {
+                    original = photo;
+                    raw = copy;
+                    view.show(photo, null);
+                    headline.setText("Finding photos like this…");
+                    detail.setText("Comparing it with 25,000 photos by photographers");
                 });
-                final Preview.Prepared photo = Preview.prepare(before, strength);
-                ui.post(() -> {
-                    if (isDestroyed()) {
-                        return;
+                final Retoucher.Plan found = Converter.study(copy);
+                List<Look> all = found.looks(AutoSettings.liked(this));
+                final List<Look> chosen = new ArrayList<>();
+                chosen.add(null);
+                chosen.addAll(all.subList(0, Math.min(LOOKS, all.size())));
+                chosen.add(found.blackAndWhite());
+
+                // The photo in small, in every look.
+                float k = Math.min(1f, LookStrip.pictureSize(this)
+                        / (float) Math.max(copy.getWidth(), copy.getHeight()));
+                Bitmap small = Bitmap.createScaledBitmap(copy, Math.max(1, Math.round(copy.getWidth() * k)),
+                        Math.max(1, Math.round(copy.getHeight() * k)), true);
+                small = copy(small);
+                final List<Bitmap> pictures = new ArrayList<>();
+                pictures.add(copy(small));
+                for (Look look : chosen.subList(1, chosen.size())) {
+                    Bitmap b = copy(small);
+                    Converter.render(found, look, 1f, small, b);
+                    pictures.add(b);
+                }
+                final Bitmap best = copy(copy);
+                Converter.render(found, chosen.get(1), 1f, copy, best);
+                show(() -> {
+                    plan = found;
+                    looks.addAll(chosen);
+                    strip.clear();
+                    for (int i = 0; i < chosen.size(); i++) {
+                        strip.add(i == 0 ? "Original" : chosen.get(i).name,
+                                i == 1 ? "Best match" : null, pictures.get(i));
                     }
-                    compare.setLabels("Original", "Improved");
-                    preview.show(photo, bar.getProgress());
-                    plan = photo.plan;
+                    describeMatch();
+                    kept.put(1, best);
                     ready = true;
-                    say(null);
-                    showButtons();
+                    pick(1);
+                    if (!hinted) {
+                        sayBriefly("Hold the photo to see the original");
+                    }
                 });
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                ui.post(() -> {
-                    if (!isDestroyed()) {
-                        say("Could not open this photo: " + describe(e));
-                    }
+                show(() -> {
+                    strip.clear();
+                    headline.setText("Could not open this photo");
+                    detail.setText(describe(e));
                 });
+            }
+        });
+    }
+
+    private void describeMatch() {
+        StringBuilder words = new StringBuilder();
+        for (String w : plan.words()) {
+            words.append(words.length() == 0 ? "" : " · ").append(w);
+        }
+        headline.setText(words.length() == 0 ? "Your photo" : words);
+        detail.setText(String.format(Locale.US, "Looks from %,d similar photos", plan.photos()));
+    }
+
+    private static Bitmap copy(Bitmap b) throws IOException {
+        Bitmap c = b.copy(Bitmap.Config.ARGB_8888, true);
+        if (c == null) {
+            throw new IOException("not enough memory");
+        }
+        return c;
+    }
+
+    /** Runs something on the main thread, unless the screen is gone by then. */
+    private void show(Runnable r) {
+        ui.post(() -> {
+            if (!isDestroyed()) {
+                r.run();
             }
         });
     }
 
     private static String describe(Throwable e) {
         if (e instanceof OutOfMemoryError) {
-            return "not enough memory";
+            return "There is not enough memory.";
         }
         String m = e.getMessage();
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
     }
 
-    // ------------------------------------------------------------------------------- Saving
+    // -------------------------------------------------------------------------------- Looks
 
-    private void save(final boolean thenShare) {
+    private void pick(int index) {
         if (!ready || saving) {
             return;
         }
-        final int progress = bar.getProgress();
-        if (output != null && outputAmount == progress) {
+        if (index != picked) {
+            // A new look starts at full strength.
+            bar.setProgress(100);
+        }
+        picked = index;
+        strip.pick(index);
+        showPicked();
+        showButtons();
+    }
+
+    private void showPicked() {
+        if (picked == 0) {
+            view.show(original, null);
+            return;
+        }
+        Bitmap b = kept.get(picked);
+        if (b != null) {
+            view.show(original, b);
+        } else if (!busy) {
+            render(picked);
+        }
+    }
+
+    private void render(final int index) {
+        busy = true;
+        final Look look = looks.get(index);
+        Bitmap spare = null;
+        if (kept.size() >= KEPT) {
+            // The one not looked at for longest makes room; it is not on the screen.
+            Map.Entry<Integer, Bitmap> oldest = kept.entrySet().iterator().next();
+            spare = oldest.getValue();
+            kept.remove(oldest.getKey());
+        }
+        final Bitmap into = spare;
+        try {
+            work.execute(() -> {
+                Bitmap done = null;
+                String problem = null;
+                try {
+                    done = into != null ? into : copy(raw);
+                    Converter.render(plan, look, 1f, raw, done);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    done = null;
+                    problem = describe(e);
+                }
+                final Bitmap b = done;
+                final String why = problem;
+                show(() -> {
+                    busy = false;
+                    if (b == null) {
+                        sayBriefly("Could not show this look: " + why);
+                        return;
+                    }
+                    kept.put(index, b);
+                    showPicked();
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            busy = false; // The screen is closing.
+        }
+    }
+
+    // ------------------------------------------------------------------------------- Saving
+
+    /** What would be saved now. */
+    private String choice() {
+        return picked + "@" + bar.getProgress();
+    }
+
+    private void save(final boolean thenShare) {
+        if (!ready || saving || picked == 0) {
+            return;
+        }
+        final String choice = choice();
+        if (output != null && choice.equals(outputOf)) {
             if (thenShare) {
                 share();
             }
@@ -326,12 +509,16 @@ public class EditActivity extends Activity {
         final Uri photo = source;
         final String title = name;
         final Retoucher.Plan decided = plan;
+        final Look look = looks.get(picked);
+        final float strength = bar.getProgress() / 100f;
         SAVING.execute(() -> {
             Uri saved = null;
             String problem = null;
             try {
-                saved = Converter.convert(app.getContentResolver(), photo, title,
-                        Media.dateTaken(app.getContentResolver(), photo), progress / 100f, decided);
+                ContentResolver resolver = app.getContentResolver();
+                saved = Converter.convert(resolver, photo, title, Media.dateTaken(resolver, photo),
+                        decided, look, strength);
+                AutoSettings.like(app, Retoucher.number(look));
                 AutoSettings.record(app, photo, saved, title);
             } catch (InterruptedException e) {
                 problem = "interrupted";
@@ -340,21 +527,17 @@ public class EditActivity extends Activity {
             }
             final Uri uri = saved;
             final String why = problem;
-            ui.post(() -> {
-                if (isDestroyed()) {
-                    return;
-                }
+            show(() -> {
                 saving = false;
                 if (uri == null) {
                     say("Could not save: " + why);
                 } else {
                     output = uri;
-                    outputAmount = progress;
+                    outputOf = choice;
                     // An app that asked for an edit gets the copy.
                     setResult(RESULT_OK, new Intent().setData(uri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-                    say("Saved to Pictures/" + Media.OUTPUT_FOLDER);
-                    ui.postDelayed(() -> say(null), 2_000);
+                    sayBriefly("Saved as a copy in your gallery");
                     if (thenShare) {
                         share();
                     }
@@ -380,9 +563,6 @@ public class EditActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (preview != null) {
-            preview.clear();
-        }
         work.shutdownNow();
     }
 }

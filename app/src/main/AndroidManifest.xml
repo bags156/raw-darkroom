@@ -4,8 +4,8 @@
     <!--
         No Internet permission: photos never leave the phone.
 
-        Photos that are opened or shared need no permission. Photo access is only needed to
-        improve new photos automatically.
+        Photos that are chosen one by one or shared need no permission. Photo access is needed to
+        show all photos on the home screen and to edit new ones automatically.
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
@@ -43,7 +43,7 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Improves a photo. Also appears in the Share and Edit menus of other apps. -->
+        <!-- Edits a photo. Also appears in the Share and Edit menus of other apps. -->
         <activity
             android:name=".EditActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
@@ -62,7 +62,7 @@
         </activity>
 
         <activity
-            android:name=".CompareActivity"
+            android:name=".SettingsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="false" />
 

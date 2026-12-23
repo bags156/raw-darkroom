@@ -12,11 +12,9 @@ public final class AutoSettings {
 
     public static final String FILE = "natural_colour";
 
-    /** The strongest edit there is; 1 is what suits a photo. */
-    public static final float MOST_STRENGTH = 1.5f;
-
     static final String KEY_ENABLED = "enabled";
-    static final String KEY_STRENGTH = "strength";
+    /** How often each look was saved: numbers, comma separated. */
+    static final String KEY_LIKED = "liked";
     /** Camera photos added to the library at or after this time (seconds) are converted. */
     static final String KEY_SINCE = "since";
     /** Photos already handled: "id:dateAddedSeconds" pairs, comma separated. */
@@ -43,13 +41,34 @@ public final class AutoSettings {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply();
     }
 
-    public static float strength(Context context) {
-        return prefs(context).getFloat(KEY_STRENGTH, 1f);
+    /** How often each look was chosen, by its number. */
+    public static int[] liked(Context context) {
+        String raw = prefs(context).getString(KEY_LIKED, "");
+        if (raw == null || raw.isEmpty()) {
+            return new int[0];
+        }
+        String[] parts = raw.split(",");
+        int[] liked = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            try {
+                liked[i] = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignored) {
+                // Counts as never.
+            }
+        }
+        return liked;
     }
 
-    public static void setStrength(Context context, float strength) {
-        prefs(context).edit()
-                .putFloat(KEY_STRENGTH, Math.max(0f, Math.min(MOST_STRENGTH, strength))).apply();
+    /** Remembers that a look was chosen, so that it comes up earlier next time. */
+    public static synchronized void like(Context context, int look) {
+        int[] old = liked(context);
+        int[] liked = java.util.Arrays.copyOf(old, Math.max(old.length, look + 1));
+        liked[look]++;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < liked.length; i++) {
+            sb.append(i == 0 ? "" : ",").append(liked[i]);
+        }
+        prefs(context).edit().putString(KEY_LIKED, sb.toString()).apply();
     }
 
     static long since(Context context) {

@@ -1,6 +1,7 @@
 package io.github.bags156.rawdarkroom;
 
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -17,6 +18,8 @@ import android.util.Size;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Reading and writing photos through MediaStore, shared by every screen and the background job. */
 public final class Media {
@@ -107,6 +110,46 @@ public final class Media {
             bmp = converted;
         }
         return bmp;
+    }
+
+    /** One photo of the phone's library. */
+    public static final class Item {
+        public final Uri uri;
+        public final long id;
+        public final String name;
+
+        Item(Uri uri, long id, String name) {
+            this.uri = uri;
+            this.id = id;
+            this.name = name;
+        }
+    }
+
+    /**
+     * The photos on this phone, newest first.
+     *
+     * @param edited this app's copies, rather than everything but those and screenshots
+     */
+    public static List<Item> library(ContentResolver resolver, boolean edited) {
+        List<Item> list = new ArrayList<>();
+        Uri images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+        String path = MediaStore.MediaColumns.RELATIVE_PATH;
+        String[] columns = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME};
+        String where = edited ? path + " LIKE ?"
+                : path + " NOT LIKE ? AND " + path + " NOT LIKE '%Screenshots%'";
+        try (Cursor c = resolver.query(images, columns, where, new String[] {OUTPUT_PATH + "%"},
+                MediaStore.MediaColumns.DATE_ADDED + " DESC, " + MediaStore.MediaColumns._ID
+                        + " DESC")) {
+            while (c != null && c.moveToNext()) {
+                long id = c.getLong(0);
+                String name = c.getString(1);
+                list.add(new Item(ContentUris.withAppendedId(images, id), id,
+                        name == null ? "photo" : name));
+            }
+        } catch (RuntimeException ignored) {
+            // Without access there is nothing to list.
+        }
+        return list;
     }
 
     /** True if the bitmap's pixels are Display P3 rather than sRGB. */

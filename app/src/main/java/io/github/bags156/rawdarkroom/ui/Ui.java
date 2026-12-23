@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -96,6 +97,41 @@ public final class Ui {
         b.setClickable(true);
         b.setFocusable(true);
         return b;
+    }
+
+    /** An outline in the accent colour, around what is chosen. */
+    public static Drawable ring(Context c, float radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(Color.TRANSPARENT);
+        d.setCornerRadius(dp(c, radiusDp));
+        d.setStroke(dp(c, 2), ACCENT);
+        return d;
+    }
+
+    /** A round button with nothing but a symbol, 48 dp to touch. */
+    public static ImageView icon(Context c, int drawable, String description) {
+        ImageView v = new ImageView(c);
+        v.setImageResource(drawable);
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setContentDescription(description);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)),
+                null, rounded(Color.WHITE, 0, 24, c)));
+        v.setClickable(true);
+        v.setFocusable(true);
+        v.setMinimumWidth(dp(c, 48));
+        v.setMinimumHeight(dp(c, 48));
+        return v;
+    }
+
+    /** A short message on top of something else. */
+    public static TextView pill(Context c) {
+        TextView t = text(c, "", 14, Color.WHITE, true);
+        int px = dp(c, 16);
+        int py = dp(c, 9);
+        t.setPadding(px, py, px, py);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(rounded(Color.argb(205, 24, 24, 24), 0, 20, c));
+        return t;
     }
 
     /** A quiet text link in the accent colour. */

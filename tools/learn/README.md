@@ -1,8 +1,8 @@
 # How the app learned to edit
 
-The app edits each photo by itself: `photo/Retoucher.java` looks at it, decides on 34 numbers, and
-carries them out. All of what it knows is in one file of 11 MB, `photo/eye.bin`. This is where that
-comes from.
+The app looks at each photo (the eye), repairs it a little (the taste), finds photos like it and works
+back to how those were edited (the looks). What it knows is in two files: `photo/eye.bin` (10 MB, the
+eye and the taste) and `photo/looks.bin` (1 MB). This is where they come from.
 
 **The eye** says what is in a photo: the kind of scene, and roughly where there is sky, people,
 plants, water, or something solid. It is the picture half of
@@ -16,24 +16,49 @@ Dataset](https://github.com/unsplash/datasets). Nobody has the "before" of those
 spoiled on purpose, as phones and difficult light do: a pale sky, dark faces, flat contrast, a tint.
 The networks had to find the edit that brings the photographer's version back.
 
-Neither the photos nor anything they could be restored from is in this repository or in the app:
-their terms allow learning from them, not passing them on.
-
 On photos that were kept out of the training, the edit brings a spoiled photo closer to the
 photographer's version in about 3 of 4 cases, and takes away about a quarter of the difference (from
-10.8 to 8.2 in the measure that `train.py` uses).
+10.8 to 8.2 in the measure that `train.py` uses). It only repairs, and does nearly the same to every
+photo: darker shadows, brighter highlights, a deeper sky. Up to version 1.1 that was the whole edit.
 
-Two things were first tried and dropped:
+**The looks** are what photographers add on purpose. `looks.py` finds them in the same 25,000 photos:
 
-- **Looking up similar photos** in the library and moving towards their average look. It made skies
-  dull or grey, because an average of good photos is not a good photo.
-- **Published networks that rate photos.** Tuning an edit to please them gives dark, harsh pictures.
+1. Each photo's toning becomes 27 numbers: how light it is at nine shares of the picture, the tint of
+   the greys in shadows, middle and highlights, and how strong and which hue each of six families of
+   colours is.
+2. Much of that comes from what is in the picture: snow is bright, forests are green. The part that the
+   content explains, by a linear fit on the eye's fingerprint, is taken away. What is left is style.
+3. Styles are sorted into 24 groups. Five with a dull or purple cast are left out; 19 got names.
+4. The photos are also sorted into 400 kinds of scene by their fingerprint. For each kind of scene the
+   file holds how often each look was chosen and what it does there, as averages.
+
+**The order of the looks** was learned on 1,200 photos, spoiled like those of phones. All 19 looks were
+made for each and shown to the eye, which scored them: closer to "a stunning photo" than to "a bad
+photo", closer to photos that many people download, closer to finished photos than to spoiled ones. A
+linear fit foretells those scores from the photo, so that the app does not have to try all of them. It
+puts the best of the 19 among its first three in about 6 of 10 photos it did not learn from (one fixed
+order for all photos: 5 of 10). Looks that score well on everything are held back, or one of them would
+come first on half of all photos.
+
+What this can and cannot do: on photos kept out, the look that the photographer chose is among the six
+that are most usual for such scenes in 38% of cases, where chance gives 32%. Content says little about
+style. The choice, and learning from what gets saved, matter more than the first suggestion.
+
+Neither the photos nor anything they could be restored from is in this repository or in the app:
+their terms allow learning from them, not passing them on. `looks.bin` holds averages, each over at least
+five photos, nothing about any single one.
+
+Published networks that rate photos were tried and dropped: tuning an edit to please them gives dark,
+harsh pictures.
 
 ## What the app adds
 
-- The networks are careful, so the app does 2.3 times what they say (`Retoucher.BOLDNESS`), chosen
-  by eye. Very large edits are held back (`Edit`).
-- A face may get lighter, never darker, and keeps its colour.
+- The repair is done at 0.8 of what the networks say (`Retoucher.REPAIR`), so that the looks can do the
+  rest.
+- A look is an average, which makes it tame, so the app does 1.5 times what it says (`Look.GAIN`), minus
+  part of what the photo already has. A few quiet looks were made stronger and two loud ones weaker.
+- The repair never darkens a face, a look hardly does, and faces keep their colour. Blue skies may turn
+  towards teal, not towards purple.
 - Maps of the areas follow edges in the photo, and contrast is measured against surroundings of
   about the same lightness, so that heads and roofs in front of the sky get no glow.
 - Strong colours get neither much lighter nor much stronger.
@@ -56,4 +81,7 @@ python3 pack.py TinyCLIP-ViT-8M-16-Text-3M-YFCC15M.pt net.pt net2.pt eye.bin
   `train.py` with another seed can take its place, though that is untested.
 - The guided filter of OpenCV 5.0 ignores faint edges in colour pictures. The networks learned with
   that, so `Taste` measures the light the same way.
+- `python3 looks.py prepared.npz photos.tsv000 scenes.npz` finds the looks and scenes. Names were given
+  by eye, for this run. The scripts that learned the order of the looks and that write `looks.bin` are
+  not here; `photo/Library.java` shows what is in the file.
 - `RetoucherTest` compares the app's Java with the networks in PyTorch on three drawn scenes.

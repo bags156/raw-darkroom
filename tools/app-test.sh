@@ -35,7 +35,7 @@ tap() {
 
 # wait_for TEXT: waits until something that can be used carries this text.
 wait_for() {
-  for _ in 1 2 3 4 5 6; do
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep "text=\"$1\"" | grep -q 'enabled="true"' && return 0
     sleep 2
@@ -71,30 +71,61 @@ scan
 sleep 3
 adb logcat -c
 
+# looks: the names of the looks on offer, in the order of the strip.
+looks() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | tr '>' '\n' \
+    | grep -oE 'content-desc="(Slate|Bright|Earthy|Fresh|Bold|Cinema|Faded|Teal|Azure|Airy|Vivid|Moody|Cool|Rich|Golden|Dramatic|Olive|Muted|Warm)[^"]*"' \
+    | sed -E 's/content-desc="([^"]*)"/\1/'
+}
+
+# Without access to photos the home screen offers two ways to one.
+for p in READ_MEDIA_IMAGES ACCESS_MEDIA_LOCATION; do adb shell pm revoke $PKG android.permission.$p; done
 # Icons that were made when the app was a camera still open it.
 adb shell am start -W -n "$PKG/.camera.CameraActivity" | grep -E "Status|Error"
 sleep 3
-screen home-new
+screen home-noaccess
+wait_for "Show my photos" || fail "no way to allow photos"
+adb shell am force-stop "$PKG"
+for p in READ_MEDIA_IMAGES ACCESS_MEDIA_LOCATION; do adb shell pm grant $PKG android.permission.$p; done
+adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+sleep 4
+screen home
 
 for photo in portrait shade coffee cat; do
-  id=$(adb shell content query --uri content://media/external/images/media --projection _id \
-    --where "\"_display_name='$photo.jpg'\"" | sed -nE 's/.*_id=([0-9]+).*/\1/p' | tail -1 | tr -d '\r')
-  [ -n "$id" ] || { fail "$photo is not in the library"; continue; }
   before=$(count)
-  adb shell am start -W -a android.intent.action.SEND -t image/jpeg \
-    --eu android.intent.extra.STREAM "content://media/external/images/media/$id" \
-    --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
-  sleep 1
-  if [ "$photo" = coffee ] && wait_for "Save copy" && tap "How strong the edit is"; then
-    # The middle of the slider. The preview has to be edited again for it.
-    sleep 3
-    screen "slider-$photo"
-    wait_for "75%" || fail "the slider does not say 75%"
-    adb logcat -d | grep -E "Darkroom *: edited 2400x1800" | wc -l | tr -d ' ' > "$OUT/edits.txt"
-    [ "$(cat "$OUT/edits.txt")" -ge 2 ] || fail "the preview was not edited again"
+  if [ "$photo" = portrait ]; then
+    tap "portrait.jpg"
+    sleep 0.4
+    screen "opening"
+  else
+    id=$(adb shell content query --uri content://media/external/images/media --projection _id \
+      --where "\"_display_name='$photo.jpg'\"" | sed -nE 's/.*_id=([0-9]+).*/\1/p' | tail -1 | tr -d '\r')
+    [ -n "$id" ] || { fail "$photo is not in the library"; continue; }
+    adb shell am start -W -a android.intent.action.SEND -t image/jpeg \
+      --eu android.intent.extra.STREAM "content://media/external/images/media/$id" \
+      --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
   fi
-  if tap "Save copy"; then
-    screen "edit-$photo"
+  wait_for "Save" || fail "$photo never got ready"
+  screen "edit-$photo"
+  echo "$photo looks: $(looks | tr '\n' ' ')"
+  if [ "$photo" = coffee ]; then
+    # Another look, at half strength.
+    third=$(looks | sed -n 3p)
+    tap "$third"
+    sleep 2
+    tap "How strong the look is"
+    sleep 1
+    screen "slider-$photo"
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    adb shell cat /sdcard/ui.xml | grep -qE 'text="(4[89]|5[012])%"' || fail "the slider is not in the middle"
+    # Hold the photo: the original shows.
+    adb shell input swipe 500 700 500 700 1500 &
+    sleep 1
+    screen "hold-$photo"
+    wait
+  fi
+  if tap "Save"; then
     if wait_more "$before"; then
       sleep 2
       file=$(adb shell "ls -t $SAVED | head -1" | tr -d '\r')
@@ -102,11 +133,12 @@ for photo in portrait shade coffee cat; do
       cp "test-photos/$photo.jpg" "$OUT/$photo-before.jpg"
       echo "$photo: $file"
       [ "$photo" = portrait ] && screen "saved-$photo"
+      wait_for "Saved" ; adb shell cat /sdcard/ui.xml | grep -q 'text="Saved"' || fail "$photo: the button does not say Saved"
     else
       fail "$photo: nothing was saved"; screen "failed-$photo"
     fi
   fi
-  adb shell input keyevent KEYCODE_BACK
+  tap "Close"
   sleep 1
 done
 
@@ -114,25 +146,26 @@ done
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
 sleep 2
-if tap "Improve new photos from your camera automatically"; then
-  sleep 3
+tap "Settings"
+sleep 1
+if tap "Edit new photos automatically"; then
+  sleep 2
+  screen settings
   before=$(count)
   adb push test-photos/coffee.jpg /sdcard/DCIM/Camera/IMG_20261003_123456.jpg > /dev/null
   scan
   if wait_more "$before" && adb shell ls "$SAVED" | grep -q "IMG_20261003_123456_edited"; then
-    echo "camera photo: improved by itself"
+    echo "camera photo: edited by itself"
   else
-    fail "a new camera photo was not improved"
+    fail "a new camera photo was not edited"
   fi
 fi
-sleep 3
-screen home-used
-adb shell input swipe 500 1700 500 500 300
-sleep 2
-screen home-scrolled
-adb shell input swipe 500 1700 500 300 300
+tap "Develop RAW photos" && { sleep 2; screen raw; adb shell input keyevent KEYCODE_BACK; sleep 1; }
+tap "Back"
 sleep 1
-tap "Open the RAW darkroom" && { sleep 2; screen raw; adb shell input keyevent KEYCODE_BACK; }
+tap "Edited"
+sleep 3
+screen home-edited
 
 for action in SEND EDIT; do
   adb shell cmd package query-activities -a "android.intent.action.$action" -t image/jpeg \
