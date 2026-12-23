@@ -35,6 +35,7 @@ public final class Converter {
         return t;
     });
     private static final Rows ROWS = new Rows(POOL, THREADS);
+    private static final Rows ALONE = new Rows(null, 1);
 
     private Converter() {
     }
@@ -79,6 +80,14 @@ public final class Converter {
             long dateTaken) throws IOException {
         return Media.saveJpeg(resolver, bmp, Media.baseName(name) + SUFFIX + ".jpg", dateTaken,
                 JPEG_QUALITY, source);
+    }
+
+    /** The fingerprint of a photo, for searching. Works on the calling thread alone. */
+    public static float[] mark(Bitmap photo) throws IOException, InterruptedException {
+        Retoucher retoucher = Retoucher.get();
+        try (Numbers in = new Numbers(photo)) {
+            return retoucher.mark(in, in.space(), ALONE);
+        }
     }
 
     /** Looks at an upright photo and finds the looks for it. Not for a bitmap on the screen. */

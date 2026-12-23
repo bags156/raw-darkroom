@@ -43,7 +43,7 @@ final class Eye {
         final float[][] areas = new float[AREAS][ACROSS * ACROSS];
     }
 
-    private static final class Norm {
+    static final class Norm {
         final float[] scale;
         final float[] offset;
 
@@ -70,7 +70,8 @@ final class Eye {
         }
     }
 
-    private static final class Round {
+    /** One round of listening to each other and thinking. */
+    static final class Round {
         final Norm before;
         /** What a place asks, what it answers to, and what it tells, side by side. */
         final Layer ask;
@@ -113,7 +114,17 @@ final class Eye {
     }
 
     /** @param rgb planes of {@link #SIDE} x {@link #SIDE} sRGB display values, 0..255 */
-    Sight look(final float[][] rgb, Rows rows) throws InterruptedException {
+    Sight look(float[][] rgb, Rows rows) throws InterruptedException {
+        return look(rgb, true, rows);
+    }
+
+    /** The fingerprint alone, which takes less time. */
+    float[] mark(float[][] rgb, Rows rows) throws InterruptedException {
+        return look(rgb, false, rows).mark;
+    }
+
+    private Sight look(final float[][] rgb, boolean everywhere, Rows rows)
+            throws InterruptedException {
         final float[] y = new float[PLACES * WIDTH];
         rows.each(PLACES, 16, (from, to) -> {
             float[] x = new float[3 * PATCH * PATCH];
@@ -151,7 +162,9 @@ final class Eye {
         end.run(y, 0, tmp, 0);
         name.run(tmp, 0, sight.mark, 0);
         toLengthOne(sight.mark, 0, MARK);
-        where(last, z, sight.areas, rows);
+        if (everywhere) {
+            where(last, z, sight.areas, rows);
+        }
         return sight;
     }
 
@@ -262,7 +275,7 @@ final class Eye {
         });
     }
 
-    private static void toLengthOne(float[] v, int o, int n) {
+    static void toLengthOne(float[] v, int o, int n) {
         double sum = 0;
         for (int i = o; i < o + n; i++) {
             sum += v[i] * v[i];

@@ -13,7 +13,7 @@ from PIL import Image
 from skimage import data
 
 
-def save(array, path, size, seconds, iso, turn=0):
+def save(array, path, size, seconds, iso, turn=0, taken="2026:10:03 12:34:56", place=None):
     im = Image.fromarray(array).convert("RGB")
     w, h = size
     k = max(w / im.width, h / im.height)
@@ -24,10 +24,16 @@ def save(array, path, size, seconds, iso, turn=0):
     exif[0x010F] = "Test"
     exif[0x0110] = "Test camera"
     details = exif.get_ifd(0x8769)
-    details[0x9003] = "2026:10:03 12:34:56"
+    details[0x9003] = taken
     details[0x829A] = seconds
     details[0x8827] = iso
     details[0x829D] = 1.8
+    if place:
+        gps = exif.get_ifd(0x8825)
+        for i, (v, plus, minus) in enumerate(((place[0], "N", "S"), (place[1], "E", "W"))):
+            gps[1 + 2 * i] = plus if v > 0 else minus
+            v = abs(v)
+            gps[2 + 2 * i] = (int(v), int(v * 60) % 60, round(v * 3600 % 60, 2))
     if turn:
         # Stored on its side with a note to turn it, as phones do.
         im = im.rotate(90, expand=True)
@@ -43,5 +49,5 @@ save(portrait, folder + "/portrait.jpg", (3072, 4096), 1 / 120, 100, turn=1)
 # The same in the shade: 1.6 stops darker.
 dark = (255 * (((portrait / 255.0) ** 2.2) / 3) ** (1 / 2.2)).astype(np.uint8)
 save(dark, folder + "/shade.jpg", (3072, 4096), 1 / 50, 400)
-save(data.coffee(), folder + "/coffee.jpg", (4096, 3072), 1 / 30, 800)
-save(data.chelsea(), folder + "/cat.jpg", (4096, 3072), 1 / 60, 200)
+save(data.coffee(), folder + "/coffee.jpg", (4096, 3072), 1 / 30, 800, place=(55.9486, -3.1999))
+save(data.chelsea(), folder + "/cat.jpg", (4096, 3072), 1 / 60, 200, taken="2025:07:04 09:00:00")

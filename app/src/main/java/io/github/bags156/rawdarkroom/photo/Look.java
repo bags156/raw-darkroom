@@ -74,8 +74,10 @@ public final class Look {
         float[] more = new float[HUES.length];
         float[] turned = new float[HUES.length];
         for (int h = 0; h < HUES.length; h++) {
+            // Pale colours get help on the way. Strong ones are what the photo is about, and stay,
+            // unless the look itself is a pale one.
             more[h] = (float) Math.exp(clamp(2.4f * goal[COLOUR + h] * GAIN / 1.25f
-                    - 0.35f * own[COLOUR + h], -0.6f, 0.4f));
+                    - 0.35f * clamp(own[COLOUR + h], -1f, 0.15f), -0.6f, 0.4f));
             // A blue sky may turn towards teal, but not towards purple.
             turned[h] = clamp(GAIN * goal[HUE + h] - 0.3f * own[HUE + h], -10f, h == BLUE ? 1f : 10f);
         }

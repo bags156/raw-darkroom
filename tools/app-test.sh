@@ -92,6 +92,53 @@ adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
 sleep 4
 screen home
 
+# first: the names of the photos shown, in their order.
+first() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -oE 'content-desc="[^"]+\.(jpg|png)"' \
+    | sed -E 's/content-desc="([^"]*)"/\1/' | head -"$1" | tr '\n' ' '
+}
+
+# search TEXT EXPECTED: the first photo found must be the expected one.
+search() {
+  adb shell input text "$(echo "$1" | sed 's/ /%s/g')"
+  sleep 3
+  local got
+  got=$(first 4)
+  echo "search \"$1\": $got"
+  case "$got" in "$2 "*) ;; *) fail "searching $1 found $got instead of $2" ;; esac
+}
+
+tap "Search your photos"
+sleep 3
+screen search-open
+search "cat" cat.jpg
+screen search-cat
+tap "Clear search"
+sleep 1
+for try in "cup of coffee|coffee.jpg" "Edinburgh|coffee.jpg" "july 2025|cat.jpg" "astronaut|portrait.jpg"; do
+  tap "Search your photos"
+  search "${try%|*}" "${try#*|}"
+  screen "search-$(echo "${try%|*}" | tr ' ' '-')"
+  tap "Clear search"
+  sleep 1
+done
+adb shell am force-stop "$PKG"
+adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+sleep 3
+tap "Search your photos"
+sleep 2
+screen search-again
+# Back leaves the search before it leaves the app.
+adb shell input text cat
+sleep 1
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+wait_for "Search your photos" || fail "going back left the app instead of the search"
+[ "$(first 9 | wc -w)" -ge 5 ] || fail "leaving the search does not show all photos"
+
 for photo in portrait shade coffee cat; do
   before=$(count)
   if [ "$photo" = portrait ]; then
