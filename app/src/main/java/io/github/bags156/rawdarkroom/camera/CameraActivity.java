@@ -129,6 +129,10 @@ public class CameraActivity extends Activity implements CameraController.Callbac
         moreChip = chip("•••");
         moreChip.setContentDescription("Settings and library");
         moreChip.setOnClickListener(v -> startActivity(new Intent(this, HomeActivity.class)));
+        moreChip.setOnLongClickListener(v -> {
+            copyReport();
+            return true;
+        });
         top.addView(flashChip);
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         top.addView(lookChip);
@@ -798,5 +802,20 @@ public class CameraActivity extends Activity implements CameraController.Callbac
 
     private void hideMessage() {
         message.setVisibility(View.GONE);
+    }
+
+    /** How the last photo was made, ready to paste into a message. */
+    private void copyReport() {
+        String report = CaptureSaver.lastReport(this);
+        android.content.ClipboardManager clip =
+                getSystemService(android.content.ClipboardManager.class);
+        if (clip == null || report == null) {
+            android.widget.Toast.makeText(this, "Take a photo first", android.widget.Toast.LENGTH_SHORT)
+                    .show();
+            return;
+        }
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("Photo report", report));
+        android.widget.Toast.makeText(this, "Report on the last photo copied",
+                android.widget.Toast.LENGTH_SHORT).show();
     }
 }

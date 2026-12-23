@@ -208,6 +208,22 @@ public final class CaptureSaver {
                 : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
     }
 
+    /** A short report on the last photo and on RAW, or null if there is no photo yet. */
+    static String lastReport(Context app) {
+        String last = AutoSettings.prefs(app).getString(KEY_LAST_REPORT, "");
+        if (last == null || last.isEmpty()) {
+            return null;
+        }
+        String version = "?";
+        try {
+            version = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // This very app is always there.
+        }
+        return "Raw Darkroom " + version + ", " + android.os.Build.MODEL + "\n" + last
+                + "\nRAW: " + RawPolicy.describe(app);
+    }
+
     private static void report(Context app, String text) {
         Log.i(TAG, text);
         AutoSettings.prefs(app).edit().putString(KEY_LAST_REPORT, text).apply();
@@ -350,13 +366,15 @@ public final class CaptureSaver {
                         + "%d normal, %d short, %d long frames; %.0f%% agreed\n"
                         + "Dark frames ×%.2f, long ×%.2f of what was reported; lamp light %.0f%% (%.2f)\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, night %.1f, faces %d, HDR %s\n"
+                        + "Phone's own picture %.0f, room %.0f%%, tint %+.1f%%\n"
                         + "Merge %d ms, night cleaning %d ms (%.0f%%), finish %d ms, memory %d of %d MB\n"
                         + "%s, noise ×%.1f",
                 o.merged.width, o.merged.height, burst.raw.lens, burst.zoom, burst.iso,
                 shutter(burst.exposureNs), kinds[0], kinds[1], kinds[2], 100 * o.agreement,
                 o.darkMatch, o.longMatch, 100 * r.lampLight, burst.whiteBalance,
                 r.noise, r.exposureStops, r.shadowLift, style.night, burst.faces.length,
-                r.gainMap != null ? "yes" : "no", mergedAt - started, cleaned, 100 * dirt,
+                r.gainMap != null ? "yes" : "no", style.expected, 100 * r.room, 100 * r.tint,
+                mergedAt - started, cleaned, 100 * dirt,
                 done - mergedAt - cleaned,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
                 Runtime.getRuntime().maxMemory() >> 20, setup.notes, o.noiseCorrection);
@@ -610,12 +628,13 @@ public final class CaptureSaver {
         return String.format(Locale.US, "%d×%d, camera %s at %.2f×, ISO %d, %s s\n"
                         + "%d frames merged, %d of %d dark frames used%s\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, HDR %s\n"
+                        + "Phone's own picture %d, room %.0f%%, lamp light %.0f%%, tint %+.1f%%\n"
                         + "Merge %d ms, finish %d ms, memory %d of %d MB",
                 b.width, b.height, b.cameraId, b.zoom, b.iso, shutter(b.exposureNs),
                 m.frames, m.darkFrames, dark,
                 m.darkFrames > 0 ? String.format(Locale.US, " (%.1f× darker)", m.headroom) : "",
                 r.noise, r.exposureStops, r.shadowLift, r.gainMap != null ? "yes" : "no",
-                mergeMs, finishMs,
+                m.middle(), 100 * r.room, 100 * r.lampLight, 100 * r.tint, mergeMs, finishMs,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
                 Runtime.getRuntime().maxMemory() >> 20);
     }

@@ -40,6 +40,10 @@ public final class Finisher {
         public float noise;
         /** How much the light looked like that of lamps, 0 to 1. */
         public float lampLight;
+        /** How far whites in lamp light were moved from green towards pink, as a logarithm. */
+        public float tint;
+        /** How much a dim scene looked like a room rather than a street at night, 0 to 1. */
+        public float room;
         /** What the colour look was set for, or null without one. */
         public Scene scene;
     }
@@ -81,10 +85,19 @@ public final class Finisher {
     private static final double MID_NIGHT = 58;
     private static final double LOW_DAY = 45;
     private static final double LOW_NIGHT = 16;
-    /** In a dim room, light things should still look light: the brightest 2% get to here. */
-    private static final double BRIGHT_ROOM = 178;
+    /**
+     * What is white looks amber in lamp light, to a degree that differs, but neither green nor
+     * pink. This is how far red then goes up for each step that blue goes down, as logarithms.
+     */
+    private static final double AMBER = 0.78;
+    /** Most to correct towards that, as a logarithm. */
+    private static final double MOST_TINT = 0.07;
+    /** How much a lamp in the picture is held back, at most. */
+    private static final double HOLD = 0.26;
+    /** The middle of a room should end up here, however dim the room is. */
+    private static final double MID_ROOM = 107;
     /** Most stops of light to add for that. */
-    private static final double MOST_FOR_BRIGHT = 1.2;
+    private static final double MOST_FOR_ROOM = 1.6;
     /** Most stops that opening the shadows may brighten the middle of a dim picture by. */
     private static final double MOST_MIDDLE_RISE = 0.75;
 
@@ -133,7 +146,9 @@ public final class Finisher {
     /** Output stops for a base brightness in stops. */
     private float[] tone;
     private float exposure = 1f;
-    /** How much to change red, green and blue to take the yellow out of lamp light. */
+    /** How much of the range above the mid-tones to keep back, 0..1. */
+    private double hold;
+    /** How much to change red, green and blue so that lamp light looks like lamp light. */
     private final float[] lamp = {1f, 1f, 1f};
     /** The colour look for this scene, or null. */
     private Lut3D look;
@@ -678,22 +693,29 @@ public final class Finisher {
         }
         // Everything together is yellowish in lamp light, but in a room full of wood it always is.
         // So the whitest of the bright things have to be yellowish too.
+        float[] white = whitest(light, red, blue, n);
         float k = style.dim * (1f - NaturalLook.step(0.55f, 0.85f, (float) (blues / n)))
                 * NaturalLook.step(1.02f, 1.2f, (float) (reds / n))
-                * (1f - NaturalLook.step(0.78f, 0.92f, whitest(light, red, blue, n)));
+                * (1f - NaturalLook.step(0.78f, 0.92f, white[1]));
         if (style.whiteBalance > 0f) {
             // And the camera itself has to have turned blue up a lot more than red.
             k *= 1f - NaturalLook.step(0.6f, 0.95f, style.whiteBalance);
         }
         result.lampLight = k;
         style.calm(k);
-        lamp[0] = 1f + 0.015f * k;
-        lamp[1] = 1f - 0.022f * k;
-        lamp[2] = 1f + 0.075f * k;
+        lamp[2] = 1f + 0.03f * k;
+        double amber = -Math.log(Math.max(0.05f, white[1]));
+        double off = AMBER * amber - Math.log(Math.max(0.05f, white[0]));
+        double tint = Math.max(-MOST_TINT, Math.min(MOST_TINT, off)) * style.dim
+                * NaturalLook.step(0.03f, 0.12f, (float) amber);
+        lamp[0] *= (float) Math.exp(0.75 * tint);
+        lamp[1] *= (float) Math.exp(-0.25 * tint);
+        lamp[2] *= (float) Math.exp(-0.25 * tint);
+        result.tint = (float) tint;
     }
 
-    /** Blue against green in the least coloured third of the brighter half of the picture. */
-    private static float whitest(float[] light, float[] red, float[] blue, int n) {
+    /** Red and blue against green in the least coloured third of the picture's brighter half. */
+    private static float[] whitest(float[] light, float[] red, float[] blue, int n) {
         float[] sorted = Arrays.copyOf(light, n);
         Arrays.sort(sorted);
         float bright = sorted[n / 2];
@@ -707,16 +729,18 @@ public final class Finisher {
         float[] order = Arrays.copyOf(colour, c);
         Arrays.sort(order);
         float limit = order[c / 3];
-        float[] found = new float[n];
+        float[] reds = new float[n];
+        float[] blues = new float[n];
         int f = 0;
         for (int i = 0; i < n; i++) {
             if (light[i] >= bright && colourOf(red[i], blue[i]) <= limit) {
-                found[f++] = blue[i];
+                reds[f] = red[i];
+                blues[f++] = blue[i];
             }
         }
-        found = Arrays.copyOf(found, f);
-        Arrays.sort(found);
-        return found[f / 2];
+        Arrays.sort(reds, 0, f);
+        Arrays.sort(blues, 0, f);
+        return new float[] {reds[f / 2], blues[f / 2]};
     }
 
     private static float colourOf(float red, float blue) {
@@ -801,29 +825,30 @@ public final class Finisher {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
         }
         if (style.dim > 0f) {
-            // A lamp-lit room is dim, not grey. Both our aim for the middle and the phone's own
-            // frames can leave it so dark that nothing in it looks white.
-            double top = percentile(sorted, 0.98);
-            double bright = levelOf(BRIGHT_ROOM);
-            double enough = levelOf(MID_DAY);
-            double most = ev + MOST_FOR_BRIGHT * style.dim;
-            while (ev < most && toneOf(Math.pow(2, top + ev), 0, whiteFor(p997 + ev), 0) < bright
-                    && toneOf(Math.pow(2, centre + ev), 0, whiteFor(p997 + ev), 0) < enough) {
-                ev += 0.04;
+            // A dim room is not a night street. In a street, a few lit things stand out from the
+            // dark; in a room, the light reaches everything, and people expect to see it all. The
+            // phone's own frames leave rooms too dark, the more so with a lamp in the picture.
+            // How far the brightest tenth stands out tells the two apart. The brightest fifth
+            // does so less clearly, but still works when a big lamp fills more than a tenth.
+            double room = style.dim * Math.max(
+                    1 - NaturalLook.step(1.6f, 2.4f, percentile(sorted, 0.90) - p50),
+                    1 - NaturalLook.step(1.15f, 1.5f, percentile(sorted, 0.80) - p50));
+            result.room = (float) room;
+            double enough = levelOf(MID_ROOM);
+            double more = 0;
+            while (more < MOST_FOR_ROOM && toneOf(Math.pow(2, p50 + ev + more),
+                    liftFor(p10 + ev + more, centre + ev + more), whiteFor(p997 + ev + more), 0)
+                    < enough) {
+                more += 0.04;
             }
+            ev += room * more;
+            // A lamp that is itself in the picture need not become white for that.
+            hold = HOLD * room
+                    * NaturalLook.step(2.3f, 3.0f, percentile(sorted, 0.98) - p50);
         }
         exposure = (float) Math.pow(2, ev);
         double white = whiteFor(p997 + ev);
-        // Open the shadows as far as such a scene is expected to show them. This acts on areas,
-        // not on pixels, so texture inside them keeps its contrast.
-        double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * night) - (p10 + ev);
-        double lift = Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
-        // One black corner must not wash out a whole dim room, though: that is what a fireplace
-        // or a dark doorway would do, by opening the middle tones along with it.
-        double rise = opening(centre + ev);
-        if (lift * rise > MOST_MIDDLE_RISE) {
-            lift += style.dim * (MOST_MIDDLE_RISE / rise - lift);
-        }
+        double lift = liftFor(p10 + ev, centre + ev);
         result.exposureStops = (float) ev;
         result.shadowLift = (float) lift;
         result.white = (float) white;
@@ -962,7 +987,26 @@ public final class Finisher {
     private double whiteFor(double brightest) {
         double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, brightest) * 1.06));
         return white >= 1.0 ? white : 1.0 - (1.0 - white) * Math.min(1.0, 0.9 * style.toneMatch)
-                * (1.0 - 0.7 * style.night);
+                * (1.0 - 0.7 * style.night * (1.0 - result.room));
+    }
+
+    /**
+     * How far to open the shadows, in stops: as far as such a scene is expected to show them. This
+     * acts on areas, not on pixels, so texture inside them keeps its contrast.
+     *
+     * @param low    the darker parts, in stops, after exposure
+     * @param centre the middle, likewise
+     */
+    private double liftFor(double low, double centre) {
+        double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * style.night) - low;
+        double lift = Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
+        // One black corner must not wash out a whole dim room, though: that is what a fireplace
+        // or a dark doorway would do, by opening the middle tones along with it.
+        double rise = opening(centre);
+        if (lift * rise > MOST_MIDDLE_RISE) {
+            lift += style.dim * (MOST_MIDDLE_RISE / rise - lift);
+        }
+        return lift;
     }
 
     /** How much of the shadow lift a brightness gets: none from the mid-tones up or in true black. */
@@ -979,7 +1023,7 @@ public final class Finisher {
         if (white > 1.0 && x > knee) {
             double slope = (white - knee) / (1 - knee);
             double u = (x - knee) / (white - knee);
-            x = knee + (1 - knee) * (slope * u) / (1 + (slope - 1) * u);
+            x = knee + (1 - hold) * (1 - knee) * (slope * u) / (1 + (slope - 1) * u);
         }
         if (white < 1.0) {
             double u = clamp01(x / white);

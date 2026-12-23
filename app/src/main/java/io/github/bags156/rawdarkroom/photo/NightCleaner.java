@@ -146,7 +146,7 @@ public final class NightCleaner {
                     Native.freeTile(t);
                 }
             }
-            take(m, y, cb, cr, strength);
+            take(m, y, cb, cr, strength, rows);
             return;
         }
         // One tile's memory per core, about 20 MB, used again and again.
@@ -164,10 +164,14 @@ public final class NightCleaner {
             }
             spare.add(t);
         });
-        take(m, y, cb, cr, strength);
+        take(m, y, cb, cr, strength, rows);
     }
 
-    private static void take(Merged m, char[] y, short[] cb, short[] cr, float strength) {
+    private static void take(Merged m, char[] y, short[] cb, short[] cr, float strength, Rows rows)
+            throws InterruptedException {
+        if (strength > 0.5f) {
+            Leftovers.sweep(m, y, cb, cr, rows);
+        }
         System.arraycopy(y, 0, m.y, 0, y.length);
         System.arraycopy(cb, 0, m.cb, 0, cb.length);
         System.arraycopy(cr, 0, m.cr, 0, cr.length);

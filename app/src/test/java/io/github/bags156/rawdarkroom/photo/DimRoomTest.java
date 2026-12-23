@@ -22,11 +22,16 @@ public class DimRoomTest {
      */
     private static int[] room(NaturalLook.Source source, double light, double black, float dim,
             float night, float expected) throws Exception {
+        return scene(source, light, 0.80, 0.18, black, dim, night, expected);
+    }
+
+    private static int[] scene(NaturalLook.Source source, double light, double top, double middle,
+            double black, float dim, float night, float expected) throws Exception {
         int[] px = new int[W * H];
         for (int y = 0; y < H; y++) {
             for (int x = 0; x < W; x++) {
                 double v = 1 + 0.05 * Math.sin(x / 9.0) * Math.sin(y / 7.0);
-                v *= y < H * 0.12 ? 0.80 : (y >= H * (1 - black) ? 0.0015 : 0.18);
+                v *= y < H * 0.12 ? top : (y >= H * (1 - black) ? 0.0015 : middle);
                 int c = (int) Math.round(255 * Math.pow(Math.min(1, v * light), 1 / 2.2));
                 px[y * W + x] = 0xFF000000 | c << 16 | c << 8 | c;
             }
@@ -58,6 +63,39 @@ public class DimRoomTest {
         int[] px = room(NaturalLook.Source.PHONE, 0.3, 0.3, 1, 0.9f, 0);
         assertTrue("trim " + level(px, 0.02, 0.1), level(px, 0.02, 0.1) > 165);
         assertTrue("wall " + level(px, 0.2, 0.6), level(px, 0.2, 0.6) < 135);
+    }
+
+    @Test
+    public void aLampInThePictureDoesNotKeepTheRoomDark() throws Exception {
+        // The phone's own picture is dark because of the lamp.
+        int[] px = scene(NaturalLook.Source.RAW, 0.4, 2.2, 0.18, 0.05, 1, 0.7f, 70);
+        int wall = level(px, 0.2, 0.9);
+        int lamp = level(px, 0.02, 0.1);
+        assertEquals(107, wall, 14);
+        assertTrue("lamp " + lamp, lamp > 200 && lamp < 246);
+    }
+
+    @Test
+    public void aStreetAtNightIsNotLitUp() throws Exception {
+        // A few lit things, and ever darker away from them, as in OnePlus 13 photos of streets.
+        int[] px = new int[W * H];
+        java.util.Random random = new java.util.Random(3);
+        double[] stops = new double[20 * 15];
+        for (int i = 0; i < stops.length; i++) {
+            stops[i] = -5.1 + 2.2 * random.nextGaussian();
+        }
+        for (int i = 0; i < px.length; i++) {
+            double v = Math.pow(2, Math.min(0, stops[i / W / 32 * 20 + i % W / 32]));
+            int c = (int) Math.round(255 * Math.pow(v, 1 / 2.2));
+            px[i] = 0xFF000000 | c << 16 | c << 8 | c;
+        }
+        Style style = Style.camera(NaturalLook.Source.PHONE, true, 1f);
+        style.dim = 1;
+        style.night = 1;
+        Rows rows = new Rows(null, 1);
+        Finisher.Result r = Finisher.finish(Merged.fromArgb(px, W, H, rows), style, rows,
+                (a, y, n) -> { });
+        assertEquals(0, r.room, 0.05);
     }
 
     @Test
