@@ -933,14 +933,14 @@ public final class Finisher {
             if (becomes > most) {
                 strength *= (most - usual) / (becomes - usual);
             }
-            look = pro.table(mix, strength, result.lampLight, ProLook.OPEN);
+            look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, style.finished);
             float is = brightest(seen, look);
             float phone = style.expectedBright > 0f ? style.expectedBright
                     : (m.sensorWhite > 0f ? 0f : new SameScene.Stamp(m).bright);
             float want = Math.min(WHITE_ENOUGH, phone / 255f);
             if (is > 0.6f && want > is) {
                 // Clouds, paper and white walls must not be greyer than in the phone's picture.
-                look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, is,
+                look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, style.finished, is,
                         Math.min(want, is * 1.2f));
             }
             result.mix = mix;

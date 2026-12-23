@@ -17,7 +17,7 @@ public final class PreviewLook {
         final float[] rgb = new float[3];
         ProLook pro = style.pro > 0f ? ProLook.get() : null;
         final Lut3D look = pro != null ? (mix == null ? pro.usual(style.pro)
-                : pro.table(mix, style.pro, 0f, ProLook.OPEN))
+                : pro.table(mix, style.pro, 0f, ProLook.OPEN, style.finished))
                 : (style.look == null ? null : style.look.forScene(new Scene()));
         return Lut3D.build(33, c -> {
             float r = Curves.linear((float) c[0] * 255f);

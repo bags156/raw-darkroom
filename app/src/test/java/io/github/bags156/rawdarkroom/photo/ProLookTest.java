@@ -47,7 +47,7 @@ public class ProLookTest {
     @Test
     public void greysRiseSteadilyAndStayGrey() {
         for (double light : new double[] {0.45, 1}) {
-            Lut3D t = pro.table(pro.weigh(picture(light)), 1f, 0f, ProLook.OPEN);
+            Lut3D t = pro.table(pro.weigh(picture(light)), 1f, 0f, ProLook.OPEN, false);
             float last = -1f;
             for (int i = 0; i <= 64; i++) {
                 float[] c = sample(t, i / 64.0, i / 64.0, i / 64.0);
@@ -63,7 +63,7 @@ public class ProLookTest {
 
     @Test
     public void noStrengthIsNoChange() {
-        float[] c = sample(pro.table(pro.weigh(picture(1)), 0f, 0f, ProLook.OPEN), 0.8, 0.4, 0.2);
+        float[] c = sample(pro.table(pro.weigh(picture(1)), 0f, 0f, ProLook.OPEN, false), 0.8, 0.4, 0.2);
         assertArrayEquals(new float[] {204, 102, 51}, c, 1.5f);
     }
 
@@ -77,8 +77,8 @@ public class ProLookTest {
     @Test
     public void lampLightLeansToAmberNotGreen() {
         float[] mix = pro.weigh(picture(0.6));
-        float[] day = sample(pro.table(mix, 1f, 0f, ProLook.OPEN), 0.50, 0.46, 0.36);
-        float[] lamp = sample(pro.table(mix, 1f, 1f, ProLook.OPEN), 0.50, 0.46, 0.36);
+        float[] day = sample(pro.table(mix, 1f, 0f, ProLook.OPEN, false), 0.50, 0.46, 0.36);
+        float[] lamp = sample(pro.table(mix, 1f, 1f, ProLook.OPEN, false), 0.50, 0.46, 0.36);
         assertTrue(lamp[0] - lamp[1] > day[0] - day[1] + 2);
     }
 
@@ -138,6 +138,24 @@ public class ProLookTest {
             assertTrue("glow: " + green + " and " + beside, Math.abs(green - beside) <= 8);
         } finally {
             pool.shutdown();
+        }
+    }
+
+    @Test
+    public void skiesKeepTheirBlueAndFacesAreNotPainted() {
+        ProLook pro = ProLook.get();
+        for (float[] mix : new float[][] {{1.55f, -0.10f, -1.15f}, {1.29f, 0.77f, -1.25f}}) {
+            Lut3D t = pro.table(mix, ProLook.ON_FINISHED, 0f, ProLook.OPEN, true);
+            for (int[] sky : new int[][] {{143, 200, 249}, {147, 211, 252}, {110, 165, 225}}) {
+                float[] c = sample(t, sky[0] / 255.0, sky[1] / 255.0, sky[2] / 255.0);
+                double was = (sky[2] - sky[0]) / 255.0;
+                double is = c[2] - c[0];
+                assertTrue("sky faded from " + was + " to " + is, is >= 0.93 * was);
+            }
+            float[] face = sample(t, 124 / 255.0, 87 / 255.0, 76 / 255.0);
+            double was = 1 - 76.0 / 124;
+            double is = 1 - face[2] / face[0];
+            assertTrue("face went from " + was + " to " + is, is <= 1.12 * was);
         }
     }
 }

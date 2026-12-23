@@ -28,6 +28,8 @@ public final class ProLook {
     private static final double KEEP_HUE = 0.75;
     /** Degrees to turn yellow towards orange in lamp light. */
     private static final double LAMP_TURN = 10;
+    /** How firmly skies keep the depth and hue they had. */
+    private static final double SKY = 1.0;
 
     /** How a picture usually comes out, for when there is no picture to look at. */
     private static final float[] USUAL = {1.55f, -0.10f, -1.15f};
@@ -103,12 +105,12 @@ public final class ProLook {
 
     /** The usual table, for when there is no picture to look at. */
     public Lut3D usual(float strength) {
-        return table(USUAL, strength, 0f, OPEN);
+        return table(USUAL, strength, 0f, OPEN, true);
     }
 
     /** The table for a finished picture, such as one from another camera app. */
     public Lut3D forPicture(int[] argb, int width, int height, float strength) {
-        return table(weigh(small(argb, width, height)), ON_FINISHED * strength, 0f, OPEN);
+        return table(weigh(small(argb, width, height)), ON_FINISHED * strength, 0f, OPEN, true);
     }
 
     /** Any upright picture in packed ARGB at the size the network looks at. */
@@ -220,15 +222,16 @@ public final class ProLook {
      * @param lamp     how much the light is that of lamps, 0..1. The professional's photos hardly
      *                 had any, and what is beige would come out greenish: turn it towards amber.
      * @param open     how far to keep the darkest tones from sinking to black, 0..1
+     * @param finished whether a camera has already given the picture its colours
      */
     public Lut3D table(final float[] weights, final float strength, final float lamp,
-            final float open) {
-        return table(weights, strength, lamp, open, 1f, 1f);
+            final float open, final boolean finished) {
+        return table(weights, strength, lamp, open, finished, 1f, 1f);
     }
 
     /** The same, with what would come out at brightness {@code is} raised to {@code want}. */
     Lut3D table(final float[] weights, final float strength, final float lamp, final float open,
-            final float is, final float want) {
+            final boolean finished, final float is, final float want) {
         final double[] lab = new double[3];
         final double[] lin = new double[3];
         return Lut3D.build(NODES, c -> {
@@ -237,6 +240,7 @@ public final class ProLook {
                     + (int) Math.round(c[0] * (NODES - 1)));
             NaturalColour.linearSrgbToOklab(NaturalColour.decode(c[0]), NaturalColour.decode(c[1]),
                     NaturalColour.decode(c[2]), lab);
+            final double lightWas = lab[0];
             final double hueWas = Math.toDegrees(Math.atan2(lab[2], lab[1]));
             final double chromaWas = Math.hypot(lab[1], lab[2]);
             double lightest = NaturalColour.smoothstep(0.60, 0.92,
@@ -264,8 +268,25 @@ public final class ProLook {
             hue += KEEP_HUE * strength * warm * Math.max(-25, Math.min(25, hueWas - hue));
             hue -= LAMP_TURN * lamp * NaturalColour.smoothstep(62, 80, hue)
                     * (1 - NaturalColour.smoothstep(104, 128, hue));
+            // Skies keep their blue: the professional's were paler, and turned slightly purple.
+            double sky = SKY * NaturalColour.smoothstep(0.018, 0.055, chromaWas)
+                    * NaturalColour.smoothstep(0.50, 0.70, lightWas) * strength
+                    * between(hueWas < 0 ? hueWas + 360 : hueWas, 205, 228, 274, 292);
+            double light = lab[0] - sky * Math.max(0, lab[0] - lightWas);
+            hue += sky * turn(hueWas - hue);
+            chroma += sky * Math.max(0, (finished ? 1.04 : 1.10) * chromaWas - chroma);
+            // Strong colours do not get lighter still, or a red bag starts to shine.
+            light -= 0.75 * NaturalColour.smoothstep(0.13, 0.19, chromaWas)
+                    * Math.max(0, light - lightWas);
+            // Light makes a colour stronger; more than that is paint, on faces above all.
+            double most = finished ? 1.18 : 1.40;
+            double skin = between(hueWas, 0, 18, 66, 84)
+                    * NaturalColour.smoothstep(0.012, 0.035, chromaWas);
+            most += skin * ((finished ? 1.02 : 1.16) - most);
+            most *= chromaWas * Math.max(1, light / Math.max(0.05, lightWas));
+            chroma = Math.min(chroma, Math.max(most, chromaWas) + 0.004);
             hue = Math.toRadians(hue);
-            NaturalColour.oklabToLinearSrgb(lab[0], chroma * Math.cos(hue), chroma * Math.sin(hue), lin);
+            NaturalColour.oklabToLinearSrgb(light, chroma * Math.cos(hue), chroma * Math.sin(hue), lin);
             for (int k = 0; k < 3; k++) {
                 c[k] = NaturalColour.encode(Math.max(0, Math.min(1, lin[k])));
             }
@@ -273,6 +294,16 @@ public final class ProLook {
                 brighten(c, is, want);
             }
         });
+    }
+
+    /** 1 between b and c, 0 outside a and d. */
+    private static double between(double v, double a, double b, double c, double d) {
+        return NaturalColour.smoothstep(a, b, v) * (1 - NaturalColour.smoothstep(c, d, v));
+    }
+
+    /** The short way round between two hues. */
+    private static double turn(double degrees) {
+        return degrees > 180 ? degrees - 360 : (degrees < -180 ? degrees + 360 : degrees);
     }
 
     /** Raises the bright tones so that {@code is} becomes {@code want}; the middle stays. */
