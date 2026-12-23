@@ -33,6 +33,16 @@ tap() {
   return 1
 }
 
+# wait_for TEXT: waits until something that can be used carries this text.
+wait_for() {
+  for _ in 1 2 3 4 5 6; do
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep "text=\"$1\"" | grep -q 'enabled="true"' && return 0
+    sleep 2
+  done
+  return 1
+}
+
 # wait_more N: waits until more than N copies are saved.
 wait_more() {
   for _ in $(seq 1 90); do
@@ -75,6 +85,14 @@ for photo in portrait shade coffee cat; do
     --eu android.intent.extra.STREAM "content://media/external/images/media/$id" \
     --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
   sleep 1
+  if [ "$photo" = coffee ] && wait_for "Save copy" && tap "How strong the edit is"; then
+    # The middle of the slider. The preview has to be edited again for it.
+    sleep 3
+    screen "slider-$photo"
+    wait_for "75%" || fail "the slider does not say 75%"
+    adb logcat -d | grep -E "Darkroom *: edited 2400x1800" | wc -l | tr -d ' ' > "$OUT/edits.txt"
+    [ "$(cat "$OUT/edits.txt")" -ge 2 ] || fail "the preview was not edited again"
+  fi
   if tap "Save copy"; then
     screen "edit-$photo"
     if wait_more "$before"; then
