@@ -43,6 +43,8 @@ public final class Style {
     public float expected;
     /** The same for its brightest twentieth. */
     public float expectedBright;
+    /** Whether the phone has already given the picture its colours. */
+    public boolean finished;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
     public float[][] faces = {};
 
@@ -118,6 +120,7 @@ public final class Style {
             // The network was taught on plain pictures, and brings contrast and colour itself.
             float k = Math.min(1f, strength);
             s.pro = raw ? k : ProLook.ON_FINISHED * k;
+            s.finished = !raw;
             s.contrast = (raw ? 0.45f : 0.20f) * (1f - k);
             s.saturation = 1f + (raw ? 0.18f : 0.10f) * (1f - k);
             s.vibrance = 0.22f * (1f - k) + 0.08f * k;

@@ -105,7 +105,7 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    not lighten the rest along with it. A street at night stays dark.
 5. **Colour and HDR.** The pro look: a network of 270,000 numbers, trained on 5,000 photos that a
    professional retouched, mixes a colour table for this photo (`tools/look`). It is held back in
-   streets at night, and warm colours and skin keep their hue. Then an Ultra HDR gain map, so
+   streets at night. Skies keep their blue, and skin and strong colours are not made stronger. Then an Ultra HDR gain map, so
    real highlights glow on an HDR screen (Android 14 and later).
 
 The slow steps of the RAW path run in machine code (`app/src/main/cpp`), several times faster than
