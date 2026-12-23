@@ -102,8 +102,8 @@ public class SettingsActivity extends Activity
         list.addView(Ui.text(this, "How it works", 17, Ui.TEXT, true));
         list.addView(Ui.text(this, "The looks come from 25,000 photos by photographers. For each "
                 + "photo you open, the app finds the ones most like it and works out how to give "
-                + "yours the same look. It also remembers which looks you save, and puts those "
-                + "first.\n\nEverything happens on this phone. Copies go to your gallery, in "
+                + "yours the same look. It also remembers which looks you save, and moves those "
+                + "up.\n\nEverything happens on this phone. Copies go to your gallery, in "
                 + Media.OUTPUT_FOLDER + ". Your originals are never changed.",
                 14, Ui.TEXT_2, false), Ui.matchWidth(this, 4));
         list.addView(Ui.text(this, "Version " + version(), 13, Ui.TEXT_3, false),

@@ -284,7 +284,8 @@ final class Library {
                 int k = left.get(i);
                 double v = m.score[k];
                 if (liked != null && k < liked.length) {
-                    v += Math.min(1.6, 0.5 * Math.log1p(liked[k]));
+                    // A nudge only: a favourite must not come first on every photo.
+                    v += Math.min(1, 0.3 * Math.log1p(liked[k]));
                 }
                 double alike = 0;
                 for (int j = 0; j < out.size(); j++) {
