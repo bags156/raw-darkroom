@@ -105,6 +105,23 @@ public class RetoucherTest {
         return Look.hue(lab[1][0], lab[2][0]);
     }
 
+    /** What a colourful photo is about must not fade in the looks that are offered first. */
+    @Test
+    public void strongColoursStayStrong() throws Exception {
+        final int red = Scenes.rgb(230, 30, 35);
+        final int blue = Scenes.rgb(90, 140, 205);
+        Drawn in = Scenes.draw(300, 225, (x, y) -> y < 100 ? blue : x > 225 && y > 160 ? red
+                : Scenes.rgb(60 + x * 7 % 11, 75 + y * 5 % 9, 45 + (x + y) % 7));
+        Retoucher.Plan plan = study(in);
+        for (Look l : plan.looks(null).subList(0, 3)) {
+            Drawn out = edit(plan, l, 1f, in, Space.SRGB);
+            int r = out.px[200 * 300 + 265];
+            int s = out.px[40 * 300 + 150];
+            assertTrue(l.name + " red " + Integer.toHexString(r), (r >> 16 & 255) - (r >> 8 & 255) > 160);
+            assertTrue(l.name + " sky " + Integer.toHexString(s), (s & 255) - (s >> 16 & 255) > 105);
+        }
+    }
+
     /** The point of it all: the looks on offer are really different from each other. */
     @Test
     public void theLooksOfferedDiffer() throws Exception {
