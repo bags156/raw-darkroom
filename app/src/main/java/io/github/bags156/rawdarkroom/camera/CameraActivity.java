@@ -92,6 +92,10 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     /** How the open camera compares with the main lens (0.6 for a separate ultrawide). */
     private float cameraFactor = 1f;
     private boolean look = true;
+    /** What the look makes of the current view, or null before the first glimpse of it. */
+    private float[] lookMix;
+    private static final long LOOK_EVERY_MS = 700;
+    private final Runnable followView = this::followView;
     private int flash = CameraController.FLASH_OFF;
     private int deviceOrientation;
     private float controlsRotation;
@@ -124,7 +128,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
         top.setPadding(side, 0, side, 0);
         flashChip = chip("");
         flashChip.setOnClickListener(v -> cycleFlash());
-        lookChip = chip("NATURAL");
+        lookChip = chip("PRO LOOK");
         lookChip.setOnClickListener(v -> toggleLook());
         moreChip = chip("•••");
         moreChip.setContentDescription("Settings and library");
@@ -345,6 +349,7 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     protected void onPause() {
         super.onPause();
         resumed = false;
+        ui.removeCallbacks(followView);
         orientationListener.disable();
         CaptureSaver.setListener(null);
         controller.close();
@@ -604,23 +609,60 @@ public class CameraActivity extends Activity implements CameraController.Callbac
     private void showLook() {
         final boolean natural = look;
         final float strength = AutoSettings.strength(this);
+        final float[] mix = lookMix;
         renderer.setMix(1f);
         new Thread(() -> {
-            final Lut3D table = CaptureSaver.viewfinderLook(natural, strength);
+            final Lut3D table = CaptureSaver.viewfinderLook(natural, strength, mix);
             ui.post(() -> {
                 if (natural == look) {
                     renderer.setLut(table);
                 }
             });
         }, "viewfinder-look").start();
+        ui.removeCallbacks(followView);
+        ui.postDelayed(followView, LOOK_EVERY_MS);
+    }
+
+    /** Lets the look follow what is in view, a little at a time so that nothing flickers. */
+    private void followView() {
+        if (!resumed || !look) {
+            return;
+        }
+        final Glimpse seen = renderer.glimpse();
+        final float strength = AutoSettings.strength(this);
+        final float[] before = lookMix;
+        if (seen == null) {
+            ui.postDelayed(followView, LOOK_EVERY_MS);
+            return;
+        }
+        Thread t = new Thread(() -> {
+            float[] now = CaptureSaver.viewfinderMix(seen);
+            boolean changed = false;
+            for (int i = 0; now != null && before != null && i < now.length; i++) {
+                now[i] = before[i] + 0.5f * (now[i] - before[i]);
+                changed |= Math.abs(now[i] - before[i]) > 0.015f;
+            }
+            final float[] mix = now != null && (before == null || changed) ? now : null;
+            final Lut3D table = mix == null ? null : CaptureSaver.viewfinderLook(true, strength, mix);
+            ui.post(() -> {
+                if (table != null && look && resumed) {
+                    lookMix = mix;
+                    renderer.setLut(table);
+                }
+                ui.removeCallbacks(followView);
+                ui.postDelayed(followView, LOOK_EVERY_MS);
+            });
+        }, "viewfinder-look");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
     }
 
     private void updateLookChip() {
-        lookChip.setText(look ? "NATURAL" : "NATURAL OFF");
+        lookChip.setText(look ? "PRO LOOK" : "LOOK OFF");
         lookChip.setTextColor(look ? Ui.ACCENT : Ui.TEXT_2);
         lookChip.setBackground(Ui.rounded(look ? Color.argb(46, 232, 163, 61)
                 : Color.argb(38, 255, 255, 255), 0, 16, this));
-        lookChip.setContentDescription(look ? "Natural Colour on" : "Natural Colour off");
+        lookChip.setContentDescription(look ? "Pro look on" : "Pro look off");
         shutter.setLook(look);
     }
 

@@ -210,7 +210,7 @@ public final class NaturalColour {
         return d;
     }
 
-    static double smoothstep(double e0, double e1, double x) {
+    public static double smoothstep(double e0, double e1, double x) {
         double t = (x - e0) / (e1 - e0);
         if (t <= 0.0) {
             return 0.0;
@@ -221,11 +221,11 @@ public final class NaturalColour {
         return t * t * (3.0 - 2.0 * t);
     }
 
-    static double decode(double v) {
+    public static double decode(double v) {
         return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
     }
 
-    static double encode(double v) {
+    public static double encode(double v) {
         if (v <= 0.0) {
             return 0.0;
         }
@@ -235,7 +235,7 @@ public final class NaturalColour {
         return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1.0 / 2.4) - 0.055;
     }
 
-    static void linearSrgbToOklab(double r, double g, double b, double[] lab) {
+    public static void linearSrgbToOklab(double r, double g, double b, double[] lab) {
         double l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
         double m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
         double s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -244,7 +244,7 @@ public final class NaturalColour {
         lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
     }
 
-    static void oklabToLinearSrgb(double L, double a, double b, double[] rgb) {
+    public static void oklabToLinearSrgb(double L, double a, double b, double[] rgb) {
         double l = L + 0.3963377774 * a + 0.2158037573 * b;
         double m = L - 0.1055613458 * a - 0.0638541728 * b;
         double s = L - 0.0894841775 * a - 1.2914855480 * b;

@@ -42,6 +42,8 @@ public final class Finisher {
         public float lampLight;
         /** How far whites in lamp light were moved from green towards pink, as a logarithm. */
         public float tint;
+        /** How the pro look mixed its three tables, or null without it. */
+        public float[] mix;
         /** How much a dim scene looked like a room rather than a street at night, 0 to 1. */
         public float room;
         /** What the colour look was set for, or null without one. */
@@ -94,6 +96,8 @@ public final class Finisher {
     private static final double MOST_TINT = 0.07;
     /** How much a lamp in the picture is held back, at most. */
     private static final double HOLD = 0.26;
+    /** The pro look may brighten the middle of a picture up to here, as a display value 0..1. */
+    private static final float MOST_MIDDLE = 0.58f;
     /** The middle of a room should end up here, however dim the room is. */
     private static final double MID_ROOM = 107;
     /** Most stops of light to add for that. */
@@ -853,7 +857,7 @@ public final class Finisher {
         result.shadowLift = (float) lift;
         result.white = (float) white;
 
-        if (style.look != null) {
+        if (style.look != null || style.pro > 0f) {
             Scene scene = new Scene();
             scene.key = (float) (centre + ev);
             scene.range = percentile(sorted, 0.95) - Math.max(-10f, percentile(sorted, 0.08));
@@ -861,7 +865,7 @@ public final class Finisher {
             scene.night = style.night;
             scene.lamp = result.lampLight;
             scene.faces = faceShare;
-            look = style.look.forScene(scene);
+            look = style.look == null ? null : style.look.forScene(scene);
             result.scene = scene;
         }
 
@@ -905,6 +909,70 @@ public final class Finisher {
         mapB = new float[size];
         box(a, mapA, gw, gh, radius);
         box(b, mapB, gw, gh, radius);
+
+        ProLook pro = style.pro > 0f ? ProLook.get() : null;
+        if (pro != null) {
+            float[][] seen = seen();
+            float[] mix = pro.weigh(seen);
+            // The professional saw few night streets; there, dark should mostly stay dark.
+            float street = style.night * (1f - (style.dim > 0f ? result.room : 1f));
+            float strength = style.pro * (1f - 0.7f * street);
+            // Much black in view can make it brighten the rest more than is good for it.
+            float[] green = seen[1].clone();
+            Arrays.sort(green);
+            float usual = green[green.length / 2];
+            float becomes = pro.grey(mix, usual);
+            float most = Math.max(MOST_MIDDLE, usual + 0.05f);
+            if (becomes > most) {
+                strength *= (most - usual) / (becomes - usual);
+            }
+            look = pro.table(mix, strength, result.lampLight, ProLook.OPEN);
+            result.mix = mix;
+        }
+    }
+
+    /** The picture as the pro look gets to see it: small, upright, with its tones but no detail. */
+    private float[][] seen() throws InterruptedException {
+        final int n = ProLook.SEEN;
+        final float[][] out = new float[3][n * n];
+        rows.each(n, 16, (from, to) -> {
+            float[] rgb = new float[3];
+            for (int r = from; r < to; r++) {
+                for (int c = 0; c < n; c++) {
+                    float[] sum = new float[3];
+                    for (int s = 0; s < 9; s++) {
+                        float across = (c + (s % 3 + 0.5f) / 3f) / n;
+                        float down = (r + (s / 3 + 0.5f) / 3f) / n;
+                        float u = style.turn == 90 ? down : (style.turn == 180 ? 1f - across
+                                : (style.turn == 270 ? 1f - down : across));
+                        float t = style.turn == 90 ? 1f - across : (style.turn == 180 ? 1f - down
+                                : (style.turn == 270 ? across : down));
+                        int x = Math.min(cw - 1, (int) (u * cw));
+                        int y = Math.min(ch - 1, (int) (t * ch));
+                        int i = 2 * y * w + 2 * x;
+                        float v = (m.y[i] + m.y[i + 1] + m.y[i + w] + m.y[i + w + 1])
+                                * (0.25f / Merged.SCALE);
+                        float pb = cb[y * cw + x] * (1f / Merged.SCALE);
+                        float pr = cr[y * cw + x] * (1f / Merged.SCALE);
+                        float red = Curves.linear(v + 1.402f * pr) * lamp[0];
+                        float green = Curves.linear(v - 0.344136f * pb - 0.714136f * pr) * lamp[1];
+                        float blue = Curves.linear(v + 1.772f * pb) * lamp[2];
+                        float stops = log2(brightness(red, green, blue));
+                        int cell = Math.min(gh - 1, 2 * y / CELL) * gw + Math.min(gw - 1, 2 * x / CELL);
+                        float base = mapA[cell] * Math.max(-11f, stops) + mapB[cell];
+                        float gain = exp2(toneAt(base) + (stops - base) * style.clarity - stops);
+                        colour(style, red * gain, green * gain, blue * gain, rgb);
+                        for (int k = 0; k < 3; k++) {
+                            sum[k] += Math.min(255f, Curves.encoded(rgb[k]));
+                        }
+                    }
+                    for (int k = 0; k < 3; k++) {
+                        out[k][r * n + c] = sum[k] * (1f / (9f * 255f));
+                    }
+                }
+            }
+        });
+        return out;
     }
 
     /** Marks faces softly on the cell grid. Returns their share of the picture. */
