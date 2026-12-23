@@ -628,7 +628,7 @@ public final class CaptureSaver {
         return String.format(Locale.US, "%d×%d, camera %s at %.2f×, ISO %d, %s s\n"
                         + "%d frames merged, %d of %d dark frames used%s\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, HDR %s\n"
-                        + "Phone's own picture %d, room %.0f%%, lamp light %.0f%%, tint %+.1f%%\n"
+                        + "Phone's own picture %.0f, room %.0f%%, lamp light %.0f%%, tint %+.1f%%\n"
                         + "Merge %d ms, finish %d ms, memory %d of %d MB",
                 b.width, b.height, b.cameraId, b.zoom, b.iso, shutter(b.exposureNs),
                 m.frames, m.darkFrames, dark,
