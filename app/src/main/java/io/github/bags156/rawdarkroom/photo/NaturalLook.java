@@ -42,7 +42,7 @@ public final class NaturalLook implements Style.Look {
         float vivid = step(0.22f, 0.45f, scene.colourfulness);
         float muted = 1f - step(0.04f, 0.14f, scene.colourfulness);
         s.colour = 1.0f * (1f - 0.35f * vivid + 0.25f * muted)
-                * (1f - 0.25f * scene.night) * (1f - 0.6f * scene.lamp);
+                * (1f - 0.25f * scene.night) * (1f - 0.3f * scene.lamp);
         s.hue = 1.0;
         s.strength = strength;
         return s;

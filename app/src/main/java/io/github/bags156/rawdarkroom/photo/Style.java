@@ -72,8 +72,8 @@ public final class Style {
         detailMedium -= k * (detailMedium - 1f);
         detailCoarse -= k * (detailCoarse - 1f);
         clarity -= k * (clarity - 1f);
-        saturation *= 1f - 0.14f * how;
-        vibrance *= 1f - how;
+        saturation *= 1f - 0.07f * how;
+        vibrance *= 1f - 0.5f * how;
     }
 
     /**
