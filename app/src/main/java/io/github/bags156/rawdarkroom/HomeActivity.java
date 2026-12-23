@@ -7,7 +7,6 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
@@ -24,6 +23,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -36,6 +36,7 @@ import io.github.bags156.rawdarkroom.auto.AutoConvert;
 import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.auto.Scanner;
+import io.github.bags156.rawdarkroom.auto.Shot;
 import io.github.bags156.rawdarkroom.ui.CompareView;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
@@ -49,8 +50,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The home screen: Natural Colour on or off, how strong, the latest photo before and after, and
- * recent conversions. The RAW darkroom editor is one tap away.
+ * The home screen: open photos, improve new ones by themselves, how strong, and what was improved
+ * lately. The RAW darkroom is one tap away.
  */
 public class HomeActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -69,7 +70,6 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private final AtomicInteger heroGeneration = new AtomicInteger();
-    private final AtomicInteger renderGeneration = new AtomicInteger();
 
     private LinearLayout heroCard;
     private LinearLayout emptyCard;
@@ -86,10 +86,9 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
     private TextView strengthValue;
     private View recentSection;
     private LinearLayout recentRow;
-    private TextView convertButton;
+    private TextView openButton;
     private TextView progressLine;
 
-    private Bitmap heroOriginal;
     private String shownHistory;
     private boolean updatingSwitch;
     private boolean photoAccessDenied;
@@ -100,6 +99,10 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        FrameLayout root = new FrameLayout(this);
+        // Keeps the text from running into the clock when the page is scrolled.
+        final View behindClock = new View(this);
+        behindClock.setBackgroundColor(Ui.BG);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);
@@ -113,6 +116,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             v.setPadding(side + bars.left, Ui.dp(this, 20) + bars.top,
                     side + bars.right, Ui.dp(this, 28) + bars.bottom);
+            behindClock.getLayoutParams().height = bars.top;
+            behindClock.requestLayout();
             return insets;
         });
         scroll.addView(content, new ViewGroup.LayoutParams(
@@ -120,11 +125,18 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
 
         // Header.
         content.addView(Ui.overline(this, "Raw Darkroom"));
-        TextView title = Ui.text(this, "Pro look", 32, Ui.TEXT, true);
+        TextView title = Ui.text(this, "Better photos", 32, Ui.TEXT, true);
         content.addView(title, Ui.matchWidth(this, 4));
-        TextView subtitle = Ui.text(this,
-                "Every photo toned the way a professional would, by itself.", 15, Ui.TEXT_2, false);
+        TextView subtitle = Ui.text(this, "Open a photo and its light, colour and detail are "
+                + "improved to suit it.", 15, Ui.TEXT_2, false);
         content.addView(subtitle, Ui.matchWidth(this, 6));
+
+        openButton = Ui.button(this, "Open photos", true);
+        openButton.setOnClickListener(v -> pickPhotos());
+        content.addView(openButton, Ui.matchWidth(this, 20));
+        progressLine = Ui.text(this, "", 13, Ui.TEXT_2, false);
+        progressLine.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.addView(progressLine, Ui.matchWidth(this, 10));
 
         // Latest photo, before and after.
         heroCard = new LinearLayout(this);
@@ -149,9 +161,9 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         content.addView(heroCard, Ui.matchWidth(this, 22));
 
         emptyCard = Ui.card(this);
-        emptyCard.addView(Ui.text(this, "Conversions show up here", 17, Ui.TEXT, true));
-        TextView emptyText = Ui.text(this, "Photos you take with Raw Darkroom already have the "
-                + "look. Convert photos from the stock camera below, or ones you already have.",
+        emptyCard.addView(Ui.text(this, "Your photos show up here", 17, Ui.TEXT, true));
+        TextView emptyText = Ui.text(this, "Open one above, share one to Raw Darkroom from your "
+                + "gallery, or have new photos improved by themselves below.",
                 14, Ui.TEXT_2, false);
         emptyCard.addView(emptyText, Ui.matchWidth(this, 6));
         content.addView(emptyCard, Ui.matchWidth(this, 22));
@@ -162,7 +174,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(Ui.text(this, "Convert stock camera photos", 17, Ui.TEXT, true));
+        labels.addView(Ui.text(this, "Improve new photos by themselves", 17, Ui.TEXT, true));
         LinearLayout statusRow = row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusDot = new View(this);
@@ -176,7 +188,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         switchRow.addView(labels, weighted());
         autoSwitch = new Switch(this);
         Ui.tint(autoSwitch);
-        autoSwitch.setContentDescription("Convert new photos from the stock camera automatically");
+        autoSwitch.setContentDescription("Improve new photos from your camera by themselves");
         autoSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (!updatingSwitch) {
                 onSwitch(checked);
@@ -213,16 +225,14 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
         Ui.tint(strengthBar);
-        strengthBar.setContentDescription("Strength of the pro look");
+        strengthBar.setContentDescription("How much of the change to keep");
         strengthBar.setProgress(Math.round(AutoSettings.strength(this) * 100f));
         showStrength(strengthBar.getProgress());
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 showStrength(progress);
-                if (fromUser) {
-                    renderHero(progress / 100f);
-                }
+                hero.setMix(progress / 100f);
             }
 
             @Override
@@ -236,8 +246,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         });
         LinearLayout.LayoutParams barLp = Ui.matchWidth(this, 10);
         strengthCard.addView(strengthBar, barLp);
-        strengthCard.addView(Ui.text(this, "Used for photos you take and for new conversions. "
-                + "Drag to preview it on your latest conversion.", 13, Ui.TEXT_3, false),
+        strengthCard.addView(Ui.text(this, "For new photos. Drag to preview it on the latest one; "
+                + "photos you open have a slider of their own.", 13, Ui.TEXT_3, false),
                 Ui.matchWidth(this, 10));
         content.addView(strengthCard, Ui.matchWidth(this, 14));
 
@@ -254,27 +264,24 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         content.addView(recent, Ui.matchWidth(this, 24));
 
         // Actions.
-        convertButton = Ui.button(this, "Convert photos you already have", true);
-        convertButton.setOnClickListener(v -> pickPhotos());
-        content.addView(convertButton, Ui.matchWidth(this, 24));
-        progressLine = Ui.text(this, "", 13, Ui.TEXT_2, false);
-        progressLine.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.addView(progressLine, Ui.matchWidth(this, 10));
         TextView darkroom = Ui.button(this, "Open the RAW darkroom", false);
         darkroom.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)));
         content.addView(darkroom, Ui.matchWidth(this, 10));
-        TextView lensTest = Ui.button(this, "Lens test", false);
-        lensTest.setOnClickListener(v -> startActivity(
-                new Intent(this, io.github.bags156.rawdarkroom.camera.LensTestActivity.class)));
-        content.addView(lensTest, Ui.matchWidth(this, 10));
 
-        TextView footer = Ui.text(this, "Photos you take are saved to DCIM/Camera. Conversions "
-                + "are saved to Pictures/" + Media.OUTPUT_FOLDER + "; originals are never changed.",
+        TextView footer = Ui.text(this, "Improved copies are saved to Pictures/"
+                + Media.OUTPUT_FOLDER + ". Your originals are never changed.",
                 12, Ui.TEXT_3, false);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
         content.addView(footer, Ui.matchWidth(this, 22));
 
-        setContentView(scroll);
+        root.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(behindClock, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
+        setContentView(root);
+        if (savedInstanceState == null) {
+            handle(getIntent());
+        }
     }
 
     private LinearLayout row() {
@@ -347,7 +354,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         Runnable fixAction = null;
         if (!enabled) {
             dotColour = Ui.TEXT_3;
-            status = "Off · for shots from the built-in camera";
+            status = "Off · for photos you take with your camera";
         } else if (!access) {
             dotColour = Ui.BAD;
             status = "Paused · needs access to all your photos";
@@ -360,7 +367,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
             fixAction = this::requestUnrestricted;
         } else {
             dotColour = Ui.GOOD;
-            status = "On · watching the stock camera";
+            status = "On · watching your camera";
         }
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
@@ -380,8 +387,8 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         int count = AutoSettings.convertedCount(this);
         long lastRun = AutoSettings.lastRun(this);
         StringBuilder stats = new StringBuilder();
-        stats.append(count == 0 ? "Nothing converted yet"
-                : count + (count == 1 ? " photo converted" : " photos converted"));
+        stats.append(count == 0 ? "Nothing improved yet"
+                : count + (count == 1 ? " photo improved" : " photos improved"));
         if (enabled && lastRun > 0) {
             stats.append(" · last checked ").append(ago(lastRun));
         }
@@ -499,22 +506,22 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
 
     private void loadHero(final AutoSettings.Entry entry) {
         final int generation = heroGeneration.incrementAndGet();
-        renderGeneration.incrementAndGet();
         if (entry == null) {
-            heroOriginal = null;
             heroCard.setVisibility(View.GONE);
             emptyCard.setVisibility(View.VISIBLE);
             return;
         }
         heroCaption.setText(caption(entry));
-        final float strength = strengthBar.getProgress() / 100f;
         final ContentResolver resolver = getContentResolver();
         background.execute(() -> {
             Bitmap original = null;
             Bitmap after = null;
             try {
                 original = Media.decode(resolver, entry.source, HERO_SIZE);
-                after = withLook(original, strength);
+                after = original.copy(Bitmap.Config.ARGB_8888, true);
+                if (after != null) {
+                    Converter.improve(after, Shot.of(resolver, entry.source, original), 1f);
+                }
             } catch (IOException | RuntimeException | OutOfMemoryError | InterruptedException e) {
                 original = null;
             }
@@ -536,47 +543,11 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
                     AutoSettings.forget(this, entry.output);
                     return;
                 }
-                heroOriginal = b;
                 hero.setImages(b, a);
+                hero.setMix(b == null ? 1f : strengthBar.getProgress() / 100f);
                 heroCard.setVisibility(View.VISIBLE);
                 emptyCard.setVisibility(View.GONE);
             });
-        });
-    }
-
-    /** A copy of {@code original} with the look applied at {@code strength}. */
-    private static Bitmap withLook(Bitmap original, float strength) throws InterruptedException {
-        Bitmap copy = original.copy(Bitmap.Config.ARGB_8888, true);
-        if (copy == null) {
-            return null;
-        }
-        Converter.apply(copy, Converter.lut(copy, strength));
-        return copy;
-    }
-
-    /** Re-renders the latest photo at a new strength, while the slider moves. */
-    private void renderHero(final float strength) {
-        final Bitmap original = heroOriginal;
-        if (original == null) {
-            return;
-        }
-        final int generation = renderGeneration.incrementAndGet();
-        background.execute(() -> {
-            if (generation != renderGeneration.get()) {
-                return;
-            }
-            try {
-                final Bitmap after = withLook(original, strength);
-                ui.post(() -> {
-                    if (generation == renderGeneration.get() && after != null && !isDestroyed()) {
-                        hero.setAfter(after);
-                    }
-                });
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (RuntimeException | OutOfMemoryError ignored) {
-                // Keep the previous preview.
-            }
         });
     }
 
@@ -667,6 +638,15 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK || data == null) {
             return;
         }
+        List<Uri> uris = urisIn(data);
+        if (uris.size() == 1) {
+            startActivity(EditActivity.intent(this, uris.get(0)));
+        } else if (!uris.isEmpty()) {
+            convertPicked(uris);
+        }
+    }
+
+    private static List<Uri> urisIn(Intent data) {
         List<Uri> uris = new ArrayList<>();
         ClipData clip = data.getClipData();
         if (clip != null) {
@@ -679,7 +659,37 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         } else if (data.getData() != null) {
             uris.add(data.getData());
         }
-        if (!uris.isEmpty()) {
+        return uris;
+    }
+
+    private static final String ACTION_CONVERT = "convert";
+
+    /** Improves several photos that another app shared, with the progress on the home screen. */
+    static void convertAll(Activity from, List<Uri> photos) {
+        ClipData clip = ClipData.newRawUri(null, photos.get(0));
+        for (int i = 1; i < photos.size(); i++) {
+            clip.addItem(new ClipData.Item(photos.get(i)));
+        }
+        Intent intent = new Intent(from, HomeActivity.class).setAction(ACTION_CONVERT)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(clip);
+        from.startActivity(intent);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handle(intent);
+    }
+
+    private void handle(Intent intent) {
+        if (intent == null || !ACTION_CONVERT.equals(intent.getAction())) {
+            return;
+        }
+        List<Uri> uris = urisIn(intent);
+        if (manualRunning) {
+            progressLine.setText("Still busy with the previous photos. Share these again shortly.");
+        } else if (!uris.isEmpty()) {
             convertPicked(uris);
         }
     }
@@ -689,16 +699,16 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         final ContentResolver resolver = app.getContentResolver();
         final float strength = AutoSettings.strength(this);
         manualRunning = true;
-        setManualStatus("Converting " + uris.size() + (uris.size() == 1 ? " photo…" : " photos…"));
+        setManualStatus("Improving " + uris.size() + (uris.size() == 1 ? " photo…" : " photos…"));
         MANUAL.execute(() -> {
             int done = 0;
             String error = null;
             for (int i = 0; i < uris.size(); i++) {
                 Uri uri = uris.get(i);
-                setManualStatus("Converting " + (i + 1) + " of " + uris.size() + "…");
+                setManualStatus("Improving " + (i + 1) + " of " + uris.size() + "…");
                 try {
                     String name = Media.displayName(resolver, uri);
-                    Uri output = Converter.convert(resolver, uri, name, dateTaken(resolver, uri),
+                    Uri output = Converter.convert(resolver, uri, name, Media.dateTaken(resolver, uri),
                             strength);
                     AutoSettings.record(app, uri, output, name);
                     done++;
@@ -711,24 +721,13 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
                 }
             }
             manualRunning = false;
-            setManualStatus((done == uris.size() ? "Done: " : "Converted " + done + " of "
+            setManualStatus((done == uris.size() ? "Done: " : "Improved " + done + " of "
                     + uris.size() + ": ") + (done == 1 ? "1 copy" : done + " copies")
                     + " saved to Pictures/" + Media.OUTPUT_FOLDER
                     + (error == null ? "" : " · " + error));
         });
     }
 
-    private static long dateTaken(ContentResolver resolver, Uri uri) {
-        try (Cursor c = resolver.query(uri, new String[] {MediaStore.MediaColumns.DATE_TAKEN},
-                null, null, null)) {
-            if (c != null && c.moveToFirst() && !c.isNull(0)) {
-                return c.getLong(0);
-            }
-        } catch (RuntimeException ignored) {
-            // Unknown; Android reads it from the copy's EXIF instead.
-        }
-        return 0L;
-    }
 
     private static void setManualStatus(String status) {
         manualStatus = status;
@@ -744,7 +743,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         String s = manualStatus;
         progressLine.setText(s == null ? "" : s);
         progressLine.setVisibility(s == null ? View.GONE : View.VISIBLE);
-        convertButton.setEnabled(!manualRunning);
-        convertButton.setAlpha(manualRunning ? 0.5f : 1f);
+        openButton.setEnabled(!manualRunning);
+        openButton.setAlpha(manualRunning ? 0.5f : 1f);
     }
 }

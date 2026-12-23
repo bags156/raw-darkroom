@@ -26,7 +26,7 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** One photo full screen: the original and its Natural Colour copy, with a draggable divider. */
+/** One photo full screen: the original and its improved copy, with a draggable divider. */
 public class CompareActivity extends Activity {
 
     public static final String EXTRA_SOURCE = "source";

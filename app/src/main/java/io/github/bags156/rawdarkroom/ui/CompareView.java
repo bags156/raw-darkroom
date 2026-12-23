@@ -17,7 +17,7 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 
 /**
- * Shows the original and the Natural Colour version of a photo, split by a divider that follows
+ * Shows the original and the improved version of a photo, split by a divider that follows
  * the finger: the original to its left, the converted copy to its right.
  */
 public final class CompareView extends View {
@@ -29,7 +29,9 @@ public final class CompareView extends View {
     private boolean autoHeight;
     private float cornerRadius;
     private String beforeLabel = "Original";
-    private String afterLabel = "Pro look";
+    private String afterLabel = "Improved";
+    /** How much of the change to show, 0..256. */
+    private int part = 256;
 
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -107,13 +109,10 @@ public final class CompareView extends View {
         invalidate();
     }
 
-    public void setAfter(Bitmap after) {
-        this.after = after;
+    /** Shows {@code mix} of the change, 0..1. */
+    public void setMix(float mix) {
+        part = Math.round(256 * Math.max(0f, Math.min(1f, mix)));
         invalidate();
-    }
-
-    public Bitmap getBefore() {
-        return before;
     }
 
     private static float aspect(Bitmap b) {
@@ -155,7 +154,12 @@ public final class CompareView extends View {
 
         canvas.save();
         canvas.clipRect(x, dst.top, dst.right, dst.bottom);
+        if (part < 256) {
+            canvas.drawBitmap(before, src, dst, bitmapPaint);
+            bitmapPaint.setAlpha(Math.min(255, part));
+        }
         canvas.drawBitmap(after, src, dst, bitmapPaint);
+        bitmapPaint.setAlpha(255);
         canvas.restore();
 
         if (x - dst.left > dp(96)) {

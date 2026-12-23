@@ -5,7 +5,7 @@ import io.github.bags156.rawdarkroom.core.Lut3D;
 import java.util.Arrays;
 
 /**
- * Turns a {@link Merged} photo into the final picture:
+ * Makes a finished photo better:
  *
  * <ol>
  *   <li>measures the noise that is left, by brightness and by scale;
@@ -14,8 +14,8 @@ import java.util.Arrays;
  *       strengthens the rest, holding back at hard edges so they do not grow halos;
  *   <li>tone maps by region: dark areas are lifted and bright ones held back as a whole, while
  *       the contrast inside them is kept or increased;
- *   <li>sets the black point and contrast, enriches colour, and applies the colour look;
- *   <li>describes how much brighter highlights really were, for an Ultra HDR gain map.
+ *   <li>applies the {@link ProLook} that a network mixes for this photo;
+ *   <li>keeps skies and other bright colours at least as deep as they were.
  * </ol>
  */
 public final class Finisher {
@@ -25,29 +25,15 @@ public final class Finisher {
         void rows(int[] argb, int y, int count);
     }
 
-    /** What the finisher worked out, and the HDR gain map. */
+    /** What the finisher worked out, for logs and tests. */
     public static final class Result {
-        /** Extra stops of brightness per 4x4 cell, 0..255 = 0..gainStops; null if none. */
-        public byte[] gainMap;
-        public int gainWidth;
-        public int gainHeight;
-        public float gainStops;
-        /** For logs and tests. */
         public float exposureStops;
         public float shadowLift;
         public float white;
         public float black;
         public float noise;
-        /** How much the light looked like that of lamps, 0 to 1. */
-        public float lampLight;
-        /** How far whites in lamp light were moved from green towards pink, as a logarithm. */
-        public float tint;
         /** How the pro look mixed its three tables, or null without it. */
         public float[] mix;
-        /** How much a dim scene looked like a room rather than a street at night, 0 to 1. */
-        public float room;
-        /** What the colour look was set for, or null without one. */
-        public Scene scene;
     }
 
     private static final int CELL = 8;
@@ -55,15 +41,14 @@ public final class Finisher {
     private static final int COLOUR_LEVELS = 5;
     private static final int LUMA_HALO = 2 * (1 + 2 + 4);
     private static final int COLOUR_HALO = 2 * (1 + 2 + 4 + 8 + 16);
-    private static final int GAIN_CELL = 4;
-    /** Noise is tracked by brightness up to four times white, for recovered highlights. */
-    private static final int LEVELS = 1024;
-    private static final int NOISE_BINS = 32;
+    /** Noise is tracked by brightness. */
+    private static final int LEVELS = 256;
+    private static final int NOISE_BINS = 8;
     private static final int BIN = LEVELS / NOISE_BINS;
 
-    /** Most noise expected in a single frame that the phone has already cleaned, 8-bit steps. */
-    private static final float ONE_FRAME_LUMA = 3f;
-    private static final float ONE_FRAME_COLOUR = 1.3f;
+    /** Most noise expected in a photo that a phone has already cleaned, in 8-bit steps. */
+    private static final float MOST_LUMA = 3f;
+    private static final float MOST_COLOUR = 1.3f;
 
     // log2 tables.
     private static final float LOG_MIN = -14f;
@@ -87,49 +72,20 @@ public final class Finisher {
     private static final double MID_NIGHT = 58;
     private static final double LOW_DAY = 45;
     private static final double LOW_NIGHT = 16;
-    /**
-     * What is white looks amber in lamp light, to a degree that differs, but neither green nor
-     * pink. This is how far red then goes up for each step that blue goes down, as logarithms.
-     */
-    private static final double AMBER = 0.78;
-    /** Most to correct towards that, as a logarithm. */
-    private static final double MOST_TINT = 0.07;
-    /** How much a lamp in the picture is held back, at most. */
-    private static final double HOLD = 0.26;
     /** The pro look may brighten the middle of a picture up to here, as a display value 0..1. */
     private static final float MOST_MIDDLE = 0.58f;
+    /** How much darker and more colourful a deep blue sky gets. */
+    private static final float SKY_DEPTH = 0.03f;
+    private static final float SKY_COLOUR = 1.04f;
     /** Whites this bright need no help, 0..1. */
     private static final float WHITE_ENOUGH = 0.95f;
-    /** The middle of a room should end up here, however dim the room is. */
-    private static final double MID_ROOM = 107;
-    /** Most stops of light to add for that. */
-    private static final double MOST_FOR_ROOM = 1.6;
-    /** Most stops that opening the shadows may brighten the middle of a dim picture by. */
-    private static final double MOST_MIDDLE_RISE = 0.75;
 
-    /** The linear light that the look will show as {@code display}. */
-    private double levelOf(double display) {
-        double v = style.look == null ? display : style.look.before(display);
-        return Curves.decodeExact(v / 255);
+    /** The brightness, in stops below white, of a display value. */
+    private static double stopsOf(double display) {
+        return Math.log(Math.max(1e-6, Curves.decodeExact(display / 255))) / Math.log(2);
     }
 
-    /** The brightness, in stops, that the look and the S-curve will show as {@code display}. */
-    private double stopsOf(double display) {
-        double lo = 0;
-        double hi = 1;
-        double want = levelOf(display);
-        for (int i = 0; i < 24; i++) {
-            double mid = 0.5 * (lo + hi);
-            if (contrast(style, mid) < want) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        return Math.log(Math.max(1e-6, hi)) / Math.log(2);
-    }
-
-    private final Merged m;
+    private final Planes m;
     private final Style style;
     private final Rows rows;
     private final int w;
@@ -152,16 +108,14 @@ public final class Finisher {
     /** Output stops for a base brightness in stops. */
     private float[] tone;
     private float exposure = 1f;
-    /** How much of the range above the mid-tones to keep back, 0..1. */
-    private double hold;
-    /** How much to change red, green and blue so that lamp light looks like lamp light. */
-    private final float[] lamp = {1f, 1f, 1f};
+    /** How much this is a street at night, 0..1. */
+    private float night;
     /** The colour look for this scene, or null. */
     private Lut3D look;
     /** How much each 8x8 cell belongs to a face, 0..1; null without faces. */
     private float[] faceMap;
 
-    private Finisher(Merged m, Style style, Rows rows) {
+    private Finisher(Planes m, Style style, Rows rows) {
         this.m = m;
         this.style = style;
         this.rows = rows;
@@ -173,17 +127,11 @@ public final class Finisher {
         cr = m.cr;
     }
 
-    public static Result finish(Merged m, Style style, Rows rows, Sink sink)
+    public static Result finish(Planes m, Style style, Rows rows, Sink sink)
             throws InterruptedException {
         Finisher f = new Finisher(m, style, rows);
         f.measureNoise();
-        if (style.specks > 0f) {
-            short[][] c = ColourSpecks.remove(m, style.specks, rows);
-            System.arraycopy(c[0], 0, m.cb, 0, m.cb.length);
-            System.arraycopy(c[1], 0, m.cr, 0, m.cr.length);
-        }
         f.cleanColour();
-        f.findLight();
         f.buildTone();
         f.render(sink);
         return f.result;
@@ -193,8 +141,7 @@ public final class Finisher {
 
     /**
      * Estimates noise from the calmest small patches at each brightness: in a patch with no
-     * detail, whatever is there is noise. When the burst already told us the noise level, that is
-     * an upper limit, so a scene that is all texture is not mistaken for a noisy one.
+     * detail, whatever is there is noise.
      */
     private void measureNoise() throws InterruptedException {
         final int patch = 16;
@@ -222,7 +169,7 @@ public final class Finisher {
                     for (int r = 0; r < full; r++) {
                         int o = (y0 + r) * w + x0;
                         for (int x = 0; x < full; x++) {
-                            c0[r * full + x] = m.y[o + x] * (1f / Merged.SCALE);
+                            c0[r * full + x] = m.y[o + x] * (1f / Planes.SCALE);
                         }
                     }
                     int per = size / patch;
@@ -257,23 +204,18 @@ public final class Finisher {
             });
             for (int l = 0; l < LUMA_LEVELS; l++) {
                 collect(found, 1 + LUMA_LEVELS, l + 1, luma[l]);
-                lumaNoise[l] = spread(luma[l], l == 0 ? 1.10f : (l == 1 ? 1.18f : 1.32f),
-                        m.noisePixel != null);
-                float[] limit = l == 0 ? m.noisePixel : m.noiseCell;
-                float share = l == 0 ? 1.0f : (l == 1 ? 0.95f : 0.7f);
-                cap(lumaNoise[l], limit, share, ONE_FRAME_LUMA * (l == 0 ? 1f : (l == 1 ? 0.7f : 0.45f)));
+                lumaNoise[l] = spread(luma[l], l == 0 ? 1.10f : (l == 1 ? 1.18f : 1.32f));
+                cap(lumaNoise[l], MOST_LUMA * (l == 0 ? 1f : (l == 1 ? 0.7f : 0.45f)));
             }
         }
-        if (m.noisePixel == null && lumaNoise[0] != null) {
-            tellNoiseFromTexture();
-        }
+        tellNoiseFromTexture();
         result.noise = lumaNoise[0][90];
         measureColourNoise();
     }
 
     /**
-     * With a single frame, an all-over texture (grass, a carpet) could pass for noise. Noise is
-     * strongest at the finest scale and fades quickly; texture does not, which gives it away.
+     * An all-over texture (grass, a carpet) could pass for noise. Noise is strongest at the finest
+     * scale and fades quickly; texture does not, which gives it away.
      */
     private void tellNoiseFromTexture() {
         for (int i = 0; i < LEVELS; i++) {
@@ -318,7 +260,7 @@ public final class Finisher {
                     for (int r = 0; r < full; r++) {
                         int o = (y0 + r) * cw + x0;
                         for (int x = 0; x < full; x++) {
-                            c0[r * full + x] = in[o + x] * (1f / Merged.SCALE);
+                            c0[r * full + x] = in[o + x] * (1f / Planes.SCALE);
                         }
                     }
                     float[] a = c0;
@@ -354,7 +296,7 @@ public final class Finisher {
                             }
                         }
                         out[(py * per + px) * (1 + COLOUR_LEVELS)] =
-                                s / (float) (patch / 2 * ((2 * patch + 2) / 3) * Merged.SCALE);
+                                s / (float) (patch / 2 * ((2 * patch + 2) / 3) * Planes.SCALE);
                     }
                 }
                 found[k] = out;
@@ -367,20 +309,14 @@ public final class Finisher {
             // Noise fades at coarser scales; real colour does not. These limits keep large
             // patches of true colour from ever being taken for noise.
             final float[] share = {1.0f, 0.7f, 0.42f, 0.25f, 0.15f};
-            colourNoise[l] = spread(bins, correction[l], m.noiseColour != null);
-            cap(colourNoise[l], m.noiseColour, share[l], ONE_FRAME_COLOUR * share[l]);
+            colourNoise[l] = spread(bins, correction[l]);
+            cap(colourNoise[l], MOST_COLOUR * share[l]);
         }
     }
 
-    /**
-     * Limits an estimate to what the burst itself showed, or, with only one frame to go by, to
-     * what a phone's own processing plausibly leaves behind.
-     */
-    private static void cap(float[] noise, float[] measured, float share, float otherwise) {
+    /** Limits an estimate to what a phone's own processing plausibly leaves behind. */
+    private static void cap(float[] noise, float most) {
         for (int i = 0; i < LEVELS; i++) {
-            // Recovered highlights come from fewer frames, so allow them more.
-            float most = measured != null
-                    ? (i < 256 ? measured[i] * share : measured[255] * share * 6f) : otherwise;
             noise[i] = Math.min(noise[i], most);
         }
     }
@@ -396,7 +332,7 @@ public final class Finisher {
         for (float[] f : found) {
             for (int e = 0; e < f.length; e += stride) {
                 float level = f[e];
-                if (level < 3f || (level > 247f && level < 258f)) {
+                if (level < 3f || level > 247f) {
                     continue; // Clipped to black or white: calm, but not because it is clean.
                 }
                 int b = Math.min(NOISE_BINS - 1, (int) (level / BIN));
@@ -409,32 +345,24 @@ public final class Finisher {
         }
     }
 
-    /**
-     * The calm end of each bin, joined into a value for every brightness level.
-     *
-     * @param measured whether the burst has measured the noise too, which then limits the result
-     */
-    private static float[] spread(float[][] bins, float correction, boolean measured) {
+    /** The calm end of each bin, joined into a value for every brightness level. */
+    private static float[] spread(float[][] bins, float correction) {
         float[] v = new float[NOISE_BINS];
         for (int b = 0; b < NOISE_BINS; b++) {
             v[b] = bins[b].length < 12 ? -1f : bins[b][bins[b].length * 6 / 100] * correction;
         }
         // Noise shrinks, if anything, as tones get brighter. A bright bin that reads noisier than
-        // the mid-tones is really full of texture (foliage, clouds), which must be kept. Beyond
-        // white, values come from a darker frame and are allowed a little more. When the burst has
-        // measured the noise, that is the better limit: some phones smooth their shadows, and
-        // calm shadows then say nothing about the other tones.
+        // the mid-tones is really full of texture (foliage, clouds), which must be kept.
         float calm = Float.MAX_VALUE;
         for (int b = 0; b < NOISE_BINS; b++) {
             if (v[b] < 0f) {
                 continue;
             }
-            if (b >= 3 && calm < Float.MAX_VALUE && (b >= 8 || !measured)) {
-                v[b] = Math.min(v[b], calm * (b < 8 ? 1.2f : 2f));
+            if (b >= 3 && calm < Float.MAX_VALUE) {
+                v[b] = Math.min(v[b], calm * 1.2f);
             }
-            if (b >= 1 && b < 8) {
-                // With a burst, compare highlights with the tones next to them.
-                calm = measured ? v[b] : Math.min(calm, v[b]);
+            if (b >= 1) {
+                calm = Math.min(calm, v[b]);
             }
         }
         float[] filled = new float[NOISE_BINS];
@@ -456,12 +384,6 @@ public final class Finisher {
             int b1 = Math.min(NOISE_BINS - 1, b0 + 1);
             float t = Math.max(0f, Math.min(1f, p - b0));
             out[i] = filled[b0] * (1f - t) + filled[b1] * t;
-        }
-        // Just below white, tones are already partly made of the darker, noisier frames.
-        if (v[8] >= 0f) {
-            for (int i = 200; i < 272; i++) {
-                out[i] = Math.max(out[i], filled[8] * Math.min(1f, (i - 200) / 36f));
-            }
         }
         return out;
     }
@@ -599,8 +521,8 @@ public final class Finisher {
             float[] eb = new float[cw * (count + 2)];
             float[] er = new float[cw * (count + 2)];
             for (int i = 0; i < ab.length; i++) {
-                ab[i] = m.cb[top * cw + i] * (1f / Merged.SCALE);
-                ar[i] = m.cr[top * cw + i] * (1f / Merged.SCALE);
+                ab[i] = m.cb[top * cw + i] * (1f / Planes.SCALE);
+                ar[i] = m.cr[top * cw + i] * (1f / Planes.SCALE);
             }
             for (int l = 0; l < COLOUR_LEVELS; l++) {
                 smooth(ab, bb, tmp, cw, n, 1 << l);
@@ -656,102 +578,7 @@ public final class Finisher {
     }
 
     private static short toShort(float v) {
-        return (short) Math.max(-32767, Math.min(32767, Math.round(v * Merged.SCALE)));
-    }
-
-    /**
-     * Lamp light. Phones leave a good part of its yellow in their ordinary frames, and what we
-     * take for white follows them. The phone's own camera takes more of it out: compared on a
-     * photo of the same room, its red was 1.05 and its blue 1.12 times ours, against green.
-     */
-    private void findLight() {
-        if (style.dim <= 0f) {
-            return;
-        }
-        int step = Math.max(1, ch / 150);
-        int most = (ch / step + 1) * (cw / step + 1);
-        float[] light = new float[most];
-        float[] red = new float[most];
-        float[] blue = new float[most];
-        int n = 0;
-        double reds = 0;
-        double blues = 0;
-        for (int r = step / 2; r < ch; r += step) {
-            for (int x = step / 2; x < cw; x += step) {
-                float y = m.y[2 * r * w + 2 * x] * (1f / Merged.SCALE);
-                if (y < 30f || y > 235f) {
-                    continue;
-                }
-                float b = cb[r * cw + x] * (1f / Merged.SCALE);
-                float d = cr[r * cw + x] * (1f / Merged.SCALE);
-                float g = Math.max(1e-3f, Curves.linear(y - 0.344136f * b - 0.714136f * d));
-                // Every spot counts alike, bright or dark.
-                light[n] = y;
-                red[n] = Curves.linear(y + 1.402f * d) / g;
-                blue[n] = Curves.linear(y + 1.772f * b) / g;
-                reds += red[n];
-                blues += blue[n];
-                n++;
-            }
-        }
-        if (n < 100) {
-            return;
-        }
-        // Everything together is yellowish in lamp light, but in a room full of wood it always is.
-        // So the whitest of the bright things have to be yellowish too.
-        float[] white = whitest(light, red, blue, n);
-        float k = style.dim * (1f - NaturalLook.step(0.55f, 0.85f, (float) (blues / n)))
-                * NaturalLook.step(1.02f, 1.2f, (float) (reds / n))
-                * (1f - NaturalLook.step(0.78f, 0.92f, white[1]));
-        if (style.whiteBalance > 0f) {
-            // And the camera itself has to have turned blue up a lot more than red.
-            k *= 1f - NaturalLook.step(0.6f, 0.95f, style.whiteBalance);
-        }
-        result.lampLight = k;
-        style.calm(k);
-        lamp[2] = 1f + 0.03f * k;
-        double amber = -Math.log(Math.max(0.05f, white[1]));
-        double off = AMBER * amber - Math.log(Math.max(0.05f, white[0]));
-        double tint = Math.max(-MOST_TINT, Math.min(MOST_TINT, off)) * style.dim
-                * NaturalLook.step(0.03f, 0.12f, (float) amber);
-        lamp[0] *= (float) Math.exp(0.75 * tint);
-        lamp[1] *= (float) Math.exp(-0.25 * tint);
-        lamp[2] *= (float) Math.exp(-0.25 * tint);
-        result.tint = (float) tint;
-    }
-
-    /** Red and blue against green in the least coloured third of the picture's brighter half. */
-    private static float[] whitest(float[] light, float[] red, float[] blue, int n) {
-        float[] sorted = Arrays.copyOf(light, n);
-        Arrays.sort(sorted);
-        float bright = sorted[n / 2];
-        float[] colour = new float[n];
-        int c = 0;
-        for (int i = 0; i < n; i++) {
-            if (light[i] >= bright) {
-                colour[c++] = colourOf(red[i], blue[i]);
-            }
-        }
-        float[] order = Arrays.copyOf(colour, c);
-        Arrays.sort(order);
-        float limit = order[c / 3];
-        float[] reds = new float[n];
-        float[] blues = new float[n];
-        int f = 0;
-        for (int i = 0; i < n; i++) {
-            if (light[i] >= bright && colourOf(red[i], blue[i]) <= limit) {
-                reds[f] = red[i];
-                blues[f++] = blue[i];
-            }
-        }
-        Arrays.sort(reds, 0, f);
-        Arrays.sort(blues, 0, f);
-        return new float[] {reds[f / 2], blues[f / 2]};
-    }
-
-    private static float colourOf(float red, float blue) {
-        return (float) (Math.abs(Math.log(Math.max(0.01f, red)))
-                + Math.abs(Math.log(Math.max(0.01f, blue))));
+        return (short) Math.max(-32767, Math.min(32767, Math.round(v * Planes.SCALE)));
     }
 
     // --------------------------------------------------------------------------------- Tone
@@ -776,9 +603,9 @@ public final class Finisher {
                         for (int x = gx * CELL / 2; x < Math.min(cw, (gx + 1) * CELL / 2); x++) {
                             int i = 2 * r * w + 2 * x;
                             float y = (m.y[i] + m.y[i + 1] + m.y[i + w] + m.y[i + w + 1])
-                                    * (0.25f / Merged.SCALE);
-                            float b = cb[r * cw + x] * (1f / Merged.SCALE);
-                            float d = cr[r * cw + x] * (1f / Merged.SCALE);
+                                    * (0.25f / Planes.SCALE);
+                            float b = cb[r * cw + x] * (1f / Planes.SCALE);
+                            float d = cr[r * cw + x] * (1f / Planes.SCALE);
                             s += brightness(Curves.linear(y + 1.402f * d),
                                     Curves.linear(y - 0.344136f * b - 0.714136f * d),
                                     Curves.linear(y + 1.772f * b));
@@ -806,75 +633,33 @@ public final class Finisher {
         final float faceShare = mapFaces();
 
         // Exposure: towards the brightness such a scene is expected to have. Daylight pictures
-        // look right with their middle tone just below mid-grey; night should stay night.
+        // look right with their middle tone just below mid-grey; night should stay night, and
+        // snow, paper or a white wall that the phone kept bright should stay bright.
         double centre = 0.35 * mean + 0.65 * p50;
-        double night = style.night;
+        // A dim room is not a night street. In a street a few lit things stand out from the dark;
+        // in a room the light reaches everything, and people expect to see it all. And a photo that
+        // the phone itself left very dark was meant to be dark.
+        float standsOut = step(1.6f, 2.4f, percentile(sorted, 0.90) - p50)
+                * step(1.15f, 1.5f, percentile(sorted, 0.80) - p50);
+        night = style.night * Math.max(standsOut, 1f - step(22f, 42f, m.middle()));
         double middle = MID_DAY + (MID_NIGHT - MID_DAY) * night;
         double ev = style.toneMatch * (stopsOf(middle) - centre);
-        // What just filled the sensor becomes this bright, in stops, if nothing else changes.
-        double filled = m.sensorWhite > 0f ? Math.log(m.sensorWhite) / Math.log(2) : 0;
-        if (style.expected > 0f) {
-            // Snow should be bright and a stage dark; the phone's exposure meter knows which. But
-            // where its picture is blown out, ours need not follow.
-            // In lamp light it knows best how dark a room should look.
-            middle += (0.6 + 0.35 * result.lampLight) * (Math.max(40, Math.min(200, style.expected)) - middle);
-            double like = style.toneMatch * (stopsOf(middle) - centre);
-            double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
-            ev = Math.min(like, most);
-        }
-        if (style.expected <= 0f && m.sensorWhite <= 0f && m.middle() > middle) {
-            // The phone's own picture, and it kept snow, paper or a white wall bright.
+        if (m.middle() > middle) {
             middle += 0.8 * (Math.min(225, m.middle()) - middle);
             ev = style.toneMatch * (stopsOf(middle) - centre);
         }
-        if (m.sensorWhite > 0f) {
-            // What filled the sensor was meant to be bright.
-            ev = Math.max(ev, Math.log(0.6 * (1.0 - 0.75 * night)) / Math.log(2) - filled);
-        }
-        ev = Math.max(-1.2, Math.min(style.toneMatch > 0.6f ? 3.5 : 0.8, ev));
+        // Phones rarely expose too brightly. A picture full of sky only seems to need less light, and
+        // the ground would pay for it.
+        ev = Math.max(0, Math.min(0.8, ev));
         if (faceShare > 0.002f) {
             ev += faceExposure(cells, ev) * Math.min(1f, faceShare * 40f);
         }
-        if (style.dim > 0f) {
-            // A dim room is not a night street. In a street, a few lit things stand out from the
-            // dark; in a room, the light reaches everything, and people expect to see it all. The
-            // phone's own frames leave rooms too dark, the more so with a lamp in the picture.
-            // How far the brightest tenth stands out tells the two apart. The brightest fifth
-            // does so less clearly, but still works when a big lamp fills more than a tenth.
-            double room = style.dim * Math.max(
-                    1 - NaturalLook.step(1.6f, 2.4f, percentile(sorted, 0.90) - p50),
-                    1 - NaturalLook.step(1.15f, 1.5f, percentile(sorted, 0.80) - p50));
-            result.room = (float) room;
-            double enough = levelOf(MID_ROOM);
-            double more = 0;
-            while (more < MOST_FOR_ROOM && toneOf(Math.pow(2, p50 + ev + more),
-                    liftFor(p10 + ev + more, centre + ev + more), whiteFor(p997 + ev + more), 0)
-                    < enough) {
-                more += 0.04;
-            }
-            ev += room * more;
-            // A lamp that is itself in the picture need not become white for that.
-            hold = HOLD * room
-                    * NaturalLook.step(2.3f, 3.0f, percentile(sorted, 0.98) - p50);
-        }
         exposure = (float) Math.pow(2, ev);
         double white = whiteFor(p997 + ev);
-        double lift = liftFor(p10 + ev, centre + ev);
+        double lift = liftFor(p10 + ev);
         result.exposureStops = (float) ev;
         result.shadowLift = (float) lift;
         result.white = (float) white;
-
-        if (style.look != null || style.pro > 0f) {
-            Scene scene = new Scene();
-            scene.key = (float) (centre + ev);
-            scene.range = percentile(sorted, 0.95) - Math.max(-10f, percentile(sorted, 0.08));
-            scene.colourfulness = colourfulness();
-            scene.night = style.night;
-            scene.lamp = result.lampLight;
-            scene.faces = faceShare;
-            look = style.look == null ? null : style.look.forScene(scene);
-            result.scene = scene;
-        }
 
         // Black point: haze and flare leave the darkest parts grey. Judged after the lift.
         double[] curve = new double[LOG_N + 2];
@@ -922,8 +707,7 @@ public final class Finisher {
             float[][] seen = seen();
             float[] mix = pro.weigh(seen);
             // The professional saw few night streets; there, dark should mostly stay dark.
-            float street = style.night * (1f - (style.dim > 0f ? result.room : 1f));
-            float strength = style.pro * (1f - 0.7f * street);
+            float strength = style.pro * (1f - 0.7f * night);
             // Much black in view can make it brighten the rest more than is good for it.
             float[] green = seen[1].clone();
             Arrays.sort(green);
@@ -933,18 +717,43 @@ public final class Finisher {
             if (becomes > most) {
                 strength *= (most - usual) / (becomes - usual);
             }
-            look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, style.finished);
+            look = pro.table(mix, strength);
             float is = brightest(seen, look);
-            float phone = style.expectedBright > 0f ? style.expectedBright
-                    : (m.sensorWhite > 0f ? 0f : new SameScene.Stamp(m).bright);
-            float want = Math.min(WHITE_ENOUGH, phone / 255f);
+            float want = Math.min(WHITE_ENOUGH, brightest() / 255f);
             if (is > 0.6f && want > is) {
-                // Clouds, paper and white walls must not be greyer than in the phone's picture.
-                look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, style.finished, is,
-                        Math.min(want, is * 1.2f));
+                // Clouds, paper and white walls must not be greyer than they were.
+                look = pro.table(mix, strength, is, Math.min(want, is * 1.2f));
             }
             result.mix = mix;
         }
+    }
+
+    /** How bright the brightest twentieth of the photo was, 0..255, detail aside. */
+    private float brightest() {
+        final int across = 32;
+        final int down = 24;
+        float[] cells = new float[across * down];
+        for (int r = 0; r < down; r++) {
+            int y0 = r * h / down;
+            int y1 = Math.max(y0 + 1, (r + 1) * h / down);
+            int stepY = Math.max(1, (y1 - y0) / 12);
+            for (int c = 0; c < across; c++) {
+                int x0 = c * w / across;
+                int x1 = Math.max(x0 + 1, (c + 1) * w / across);
+                int stepX = Math.max(1, (x1 - x0) / 12);
+                long sum = 0;
+                int n = 0;
+                for (int y = y0; y < y1; y += stepY) {
+                    for (int x = x0; x < x1; x += stepX) {
+                        sum += m.y[y * w + x];
+                        n++;
+                    }
+                }
+                cells[r * across + c] = sum / (float) n / Planes.SCALE;
+            }
+        }
+        Arrays.sort(cells);
+        return cells[(int) (0.95f * (cells.length - 1))];
     }
 
     /** How bright a look makes the brightest twentieth of the picture, 0..1, detail aside. */
@@ -968,7 +777,7 @@ public final class Finisher {
         return cells[(int) (0.95f * (cells.length - 1))];
     }
 
-    /** The picture as the pro look gets to see it: small, upright, with its tones but no detail. */
+    /** The picture as the pro look gets to see it: small, with its tones but no detail. */
     private float[][] seen() throws InterruptedException {
         final int n = ProLook.SEEN;
         final float[][] out = new float[3][n * n];
@@ -978,22 +787,18 @@ public final class Finisher {
                 for (int c = 0; c < n; c++) {
                     float[] sum = new float[3];
                     for (int s = 0; s < 9; s++) {
-                        float across = (c + (s % 3 + 0.5f) / 3f) / n;
-                        float down = (r + (s / 3 + 0.5f) / 3f) / n;
-                        float u = style.turn == 90 ? down : (style.turn == 180 ? 1f - across
-                                : (style.turn == 270 ? 1f - down : across));
-                        float t = style.turn == 90 ? 1f - across : (style.turn == 180 ? 1f - down
-                                : (style.turn == 270 ? across : down));
+                        float u = (c + (s % 3 + 0.5f) / 3f) / n;
+                        float t = (r + (s / 3 + 0.5f) / 3f) / n;
                         int x = Math.min(cw - 1, (int) (u * cw));
                         int y = Math.min(ch - 1, (int) (t * ch));
                         int i = 2 * y * w + 2 * x;
                         float v = (m.y[i] + m.y[i + 1] + m.y[i + w] + m.y[i + w + 1])
-                                * (0.25f / Merged.SCALE);
-                        float pb = cb[y * cw + x] * (1f / Merged.SCALE);
-                        float pr = cr[y * cw + x] * (1f / Merged.SCALE);
-                        float red = Curves.linear(v + 1.402f * pr) * lamp[0];
-                        float green = Curves.linear(v - 0.344136f * pb - 0.714136f * pr) * lamp[1];
-                        float blue = Curves.linear(v + 1.772f * pb) * lamp[2];
+                                * (0.25f / Planes.SCALE);
+                        float pb = cb[y * cw + x] * (1f / Planes.SCALE);
+                        float pr = cr[y * cw + x] * (1f / Planes.SCALE);
+                        float red = Curves.linear(v + 1.402f * pr);
+                        float green = Curves.linear(v - 0.344136f * pb - 0.714136f * pr);
+                        float blue = Curves.linear(v + 1.772f * pb);
                         float stops = log2(brightness(red, green, blue));
                         int cell = Math.min(gh - 1, 2 * y / CELL) * gw + Math.min(gw - 1, 2 * x / CELL);
                         float base = mapA[cell] * Math.max(-11f, stops) + mapB[cell];
@@ -1028,7 +833,7 @@ public final class Finisher {
                 for (int x = Math.max(0, (int) (cx - rx)); x < Math.min(gw, cx + rx + 1); x++) {
                     float dx = (x + 0.5f - cx) / rx;
                     float dy = (y + 0.5f - cy) / ry;
-                    float t = 1f - NaturalLook.step(0.55f, 1f, (float) Math.sqrt(dx * dx + dy * dy));
+                    float t = 1f - step(0.55f, 1f, (float) Math.sqrt(dx * dx + dy * dy));
                     int i = y * gw + x;
                     if (t > faceMap[i]) {
                         sum += t - faceMap[i];
@@ -1040,10 +845,7 @@ public final class Finisher {
         return (float) (sum / (gw * gh));
     }
 
-    /**
-     * How far to move exposure for the faces, in stops. Faces between deep and pale skin tones in
-     * good light are left as they are; only ones lost in shadow or glare pull on the exposure.
-     */
+    /** How much light to add for faces that are lost in shadow, in stops. */
     private double faceExposure(float[] cells, double ev) {
         double sum = 0;
         double weight = 0;
@@ -1053,34 +855,8 @@ public final class Finisher {
                 weight += faceMap[i];
             }
         }
-        if (weight <= 0) {
-            return 0;
-        }
-        double face = sum / weight + ev;
-        if (face < -2.3) {
-            return Math.min(0.7, 0.45 * (-2.3 - face));
-        }
-        return face > -1.0 ? Math.max(-0.4, 0.6 * (-1.0 - face)) : 0;
-    }
-
-    /** Average purity of colour over the parts bright enough to show it. */
-    private float colourfulness() {
-        double sum = 0;
-        int n = 0;
-        int step = Math.max(1, ch / 200);
-        for (int r = step / 2; r < ch; r += step) {
-            for (int x = step / 2; x < cw; x += step) {
-                float y = m.y[2 * r * w + 2 * x] * (1f / Merged.SCALE);
-                if (y < 30f || y > 250f) {
-                    continue;
-                }
-                float b = cb[r * cw + x] * (1f / Merged.SCALE);
-                float d = cr[r * cw + x] * (1f / Merged.SCALE);
-                sum += Math.sqrt(b * b + d * d) / y;
-                n++;
-            }
-        }
-        return n == 0 ? 0f : (float) (sum / n);
+        double face = weight <= 0 ? 0 : sum / weight + ev;
+        return Math.max(0, Math.min(0.7, 0.45 * (-2.3 - face)));
     }
 
     /**
@@ -1090,28 +866,20 @@ public final class Finisher {
      * @param brightest in stops, after exposure
      */
     private double whiteFor(double brightest) {
-        double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, brightest) * 1.06));
+        double white = Math.max(0.45, Math.min(Curves.MAX_LINEAR, Math.pow(2, brightest)));
         return white >= 1.0 ? white : 1.0 - (1.0 - white) * Math.min(1.0, 0.9 * style.toneMatch)
-                * (1.0 - 0.7 * style.night * (1.0 - result.room));
+                * (1.0 - 0.7 * night);
     }
 
     /**
      * How far to open the shadows, in stops: as far as such a scene is expected to show them. This
      * acts on areas, not on pixels, so texture inside them keeps its contrast.
      *
-     * @param low    the darker parts, in stops, after exposure
-     * @param centre the middle, likewise
+     * @param low the darker parts, in stops, after exposure
      */
-    private double liftFor(double low, double centre) {
-        double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * style.night) - low;
-        double lift = Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
-        // One black corner must not wash out a whole dim room, though: that is what a fireplace
-        // or a dark doorway would do, by opening the middle tones along with it.
-        double rise = opening(centre);
-        if (lift * rise > MOST_MIDDLE_RISE) {
-            lift += style.dim * (MOST_MIDDLE_RISE / rise - lift);
-        }
-        return lift;
+    private double liftFor(double low) {
+        double dark = stopsOf(LOW_DAY + (LOW_NIGHT - LOW_DAY) * night) - low;
+        return Math.max(0, Math.min(style.shadowLift, Math.min(1.0, 1.6 * style.toneMatch) * dark));
     }
 
     /** How much of the shadow lift a brightness gets: none from the mid-tones up or in true black. */
@@ -1121,30 +889,26 @@ public final class Finisher {
     }
 
     /** Linear light in (after exposure), linear light out, 0..1. Rising throughout. */
-    private double toneOf(double x, double lift, double white, double black) {
+    private static double toneOf(double x, double lift, double white, double black) {
         x *= Math.pow(2, lift * opening(Math.log(Math.max(1e-9, x)) / Math.log(2)));
         // Highlights: straight up to the knee, then a smooth roll-off that lands white on 1.
         final double knee = 0.42;
         if (white > 1.0 && x > knee) {
             double slope = (white - knee) / (1 - knee);
             double u = (x - knee) / (white - knee);
-            x = knee + (1 - hold) * (1 - knee) * (slope * u) / (1 + (slope - 1) * u);
+            x = knee + (1 - knee) * (slope * u) / (1 + (slope - 1) * u);
         }
         if (white < 1.0) {
             double u = clamp01(x / white);
             x *= 1 + (1 / white - 1) * u * u * (3 - 2 * u);
         }
         x = Math.min(1.0, x);
-        x = Math.max(0.0, (x - black) / (1.0 - black));
-        // S-curve around the middle, in a perceptual scale.
-        return contrast(style, x);
+        return Math.max(0.0, (x - black) / (1.0 - black));
     }
 
-    /** The S-curve: linear light in and out, 0..1, steeper in the middle and gentler at the ends. */
-    static double contrast(Style style, double x) {
-        double v = Math.pow(x, 1 / 2.2);
-        v -= style.contrast * Math.sin(2 * Math.PI * v) / (2 * Math.PI);
-        return Math.pow(Math.max(0, v), 2.2);
+    private static float step(float from, float to, float x) {
+        float t = Math.max(0f, Math.min(1f, (x - from) / (to - from)));
+        return t * t * (3f - 2f * t);
     }
 
     private static double clamp01(double v) {
@@ -1202,12 +966,6 @@ public final class Finisher {
     // ------------------------------------------------------------------------------- Render
 
     private void render(final Sink sink) throws InterruptedException {
-        final int gainW = w / GAIN_CELL;
-        final int gainH = h / GAIN_CELL;
-        final byte[] gains = style.hdrStops > 0f && gainW > 0 && gainH > 0
-                ? new byte[gainW * gainH] : null;
-        final int[] brightest = new int[gainH + 1];
-
         final float[][] limit = new float[LUMA_LEVELS][LEVELS];
         // Energy a 3x3 neighbourhood must exceed to count as detail, in units of the noise.
         final float[] k = {2.4f, 2.1f, 1.7f};
@@ -1226,7 +984,6 @@ public final class Finisher {
         // Beyond this step size a feature is an edge, not texture, and gets less of a boost.
         final float[] edgeSize = {1f / 14f, 1f / 18f, 1f / 24f};
 
-        // Bands are multiples of the gain map's cell.
         rows.each(h, 64, (from, to) -> {
             int top = Math.max(0, from - LUMA_HALO);
             int bottom = Math.min(h, to + LUMA_HALO);
@@ -1239,7 +996,7 @@ public final class Finisher {
             float[] d = new float[w * (count + 2)];
             float[] e = new float[w * (count + 2)];
             for (int i = 0; i < a.length; i++) {
-                a[i] = m.y[top * w + i] * (1f / Merged.SCALE);
+                a[i] = m.y[top * w + i] * (1f / Planes.SCALE);
             }
             for (int l = 0; l < LUMA_LEVELS; l++) {
                 smooth(a, b, tmp, w, n, 1 << l);
@@ -1280,8 +1037,6 @@ public final class Finisher {
             float[] rgb = new float[3];
             float[] cbLine = new float[cw];
             float[] crLine = new float[cw];
-            float[] sceneSum = gains == null ? null : new float[gainW];
-            float[] shownSum = gains == null ? null : new float[gainW];
             for (int r = 0; r < count; r++) {
                 int row = from + r;
                 mapRow(mapA, lineA, row);
@@ -1300,16 +1055,12 @@ public final class Finisher {
                     int c1 = (x & 1) == 0 ? (c0 > 0 ? c0 - 1 : c0) : (c0 < cw - 1 ? c0 + 1 : c0);
                     float pb = 0.75f * cbLine[c0] + 0.25f * cbLine[c1];
                     float pr = 0.75f * crLine[c0] + 0.25f * crLine[c1];
-                    float red = Curves.linear(y + 1.402f * pr);
-                    float green = Curves.linear(y - 0.344136f * pb - 0.714136f * pr);
-                    float blue = Curves.linear(y + 1.772f * pb);
-                    if (lamp[2] != 1f) {
-                        // White is white already.
-                        float fade = Math.max(0f, Math.min(1f, (1f - green) * 3f));
-                        red *= 1f + (lamp[0] - 1f) * fade;
-                        green *= 1f + (lamp[1] - 1f) * fade;
-                        blue *= 1f + (lamp[2] - 1f) * fade;
-                    }
+                    float wasRed = y + 1.402f * pr;
+                    float wasGreen = y - 0.344136f * pb - 0.714136f * pr;
+                    float wasBlue = y + 1.772f * pb;
+                    float red = Curves.linear(wasRed);
+                    float green = Curves.linear(wasGreen);
+                    float blue = Curves.linear(wasBlue);
 
                     float own = brightness(red, green, blue);
                     float stops = log2(own);
@@ -1346,74 +1097,64 @@ public final class Finisher {
                     blue *= gain;
 
                     colour(style, red, green, blue, rgb);
-                    if (sceneSum != null) {
-                        int gc = x / GAIN_CELL;
-                        if (gc < gainW) {
-                            sceneSum[gc] += own * exposure;
-                            shownSum[gc] += brightness(rgb[0], rgb[1], rgb[2]);
-                        }
+                    for (int i = 0; i < 3; i++) {
+                        rgb[i] = Curves.encoded(rgb[i]);
                     }
-                    float er = Curves.encoded(rgb[0]);
-                    float eg = Curves.encoded(rgb[1]);
-                    float eb = Curves.encoded(rgb[2]);
                     if (look != null) {
-                        rgb[0] = er;
-                        rgb[1] = eg;
-                        rgb[2] = eb;
                         look.sample(rgb);
-                        er = rgb[0];
-                        eg = rgb[1];
-                        eb = rgb[2];
                     }
+                    keepSky(wasRed, wasGreen, wasBlue, base, rgb);
                     // A trace of noise hides the steps between 8-bit levels in smooth skies.
                     float dither = dither(x, row);
-                    out[s + x] = 0xFF000000 | (to8(er + dither) << 16) | (to8(eg + dither) << 8)
-                            | to8(eb + dither);
-                }
-                if (sceneSum != null && (row % GAIN_CELL) == GAIN_CELL - 1) {
-                    int gr = row / GAIN_CELL;
-                    if (gr < gainH) {
-                        int peak = 0;
-                        for (int gc = 0; gc < gainW; gc++) {
-                            int v = gainOf(sceneSum[gc] * (1f / 16f), shownSum[gc] * (1f / 16f));
-                            gains[gr * gainW + gc] = (byte) v;
-                            peak = Math.max(peak, v);
-                        }
-                        brightest[gr] = peak;
-                    }
-                    Arrays.fill(sceneSum, 0f);
-                    Arrays.fill(shownSum, 0f);
+                    out[s + x] = 0xFF000000 | (to8(rgb[0] + dither) << 16)
+                            | (to8(rgb[1] + dither) << 8) | to8(rgb[2] + dither);
                 }
             }
             sink.rows(out, from, count);
         });
 
-        if (gains != null) {
-            int peak = 0;
-            for (int v : brightest) {
-                peak = Math.max(peak, v);
-            }
-            if (peak > 24) {
-                result.gainMap = gains;
-                result.gainWidth = gainW;
-                result.gainHeight = gainH;
-                result.gainStops = style.hdrStops;
-            }
-        }
     }
 
     /**
-     * How much brighter than the standard picture an HDR screen should show a spot, 0..255. Only
-     * real highlights get any: lamps, sun, reflections, sky near the sun.
+     * People look at the sky first. Lifting the rest of a photo must not make it paler than it
+     * was, so blue skies go back to their own colour, a little deeper, and other bright colours,
+     * such as a sunset's, get no lighter.
+     *
+     * @param area brightness of the surroundings, in stops below white
+     * @param rgb  the new colour, 0..255; changed in place
      */
-    private int gainOf(float scene, float shown) {
-        if (scene <= 0.6f || shown <= 0.05f) {
-            return 0;
+    private void keepSky(float r, float g, float b, float area, float[] rgb) {
+        float max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        float min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        float range = max - min;
+        if (max < 70f || range < 0.05f * max || style.sky <= 0f) {
+            return;
         }
-        float t = Math.min(1f, (scene - 0.6f) * 1.6f);
-        t = t * t * (3f - 2f * t);
-        float stops = (float) (Math.log(Math.max(1f, scene / shown)) / Math.log(2)) * t;
-        return Math.round(255f * Math.min(1f, stops / style.hdrStops));
+        float purity = range / max;
+        if (max == b) {
+            float hue = 240f + 60f * (r - g) / range;
+            float k = style.sky * step(184f, 200f, hue) * (1f - step(236f, 252f, hue))
+                    * step(0.05f, 0.17f, purity) * step(70f, 125f, b) * step(-4.4f, -3.0f, area);
+            if (k > 0f) {
+                float light = 0.299f * r + 0.587f * g + 0.114f * b;
+                float deep = 1f - SKY_DEPTH * step(0.12f, 0.40f, purity);
+                rgb[0] += k * ((light + (r - light) * SKY_COLOUR) * deep - rgb[0]);
+                rgb[1] += k * ((light + (g - light) * SKY_COLOUR) * deep - rgb[1]);
+                rgb[2] += k * ((light + (b - light) * SKY_COLOUR) * deep - rgb[2]);
+                return;
+            }
+        }
+        float k = 0.9f * style.sky * step(0.22f, 0.45f, purity) * step(-2.4f, -1.4f, area);
+        if (k > 0f) {
+            float was = 0.299f * r + 0.587f * g + 0.114f * b;
+            float is = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
+            if (is > was) {
+                float down = 1f + k * (was / is - 1f);
+                rgb[0] *= down;
+                rgb[1] *= down;
+                rgb[2] *= down;
+            }
+        }
     }
 
     /** Colourfulness, and fitting colours that got too bright back into range. */
@@ -1475,7 +1216,7 @@ public final class Finisher {
         int r1 = (row & 1) == 0 ? Math.max(0, r0 - 1) : Math.min(ch - 1, r0 + 1);
         for (int x = 0; x < cw; x++) {
             line[x] = (0.75f * plane[r0 * cw + x] + 0.25f * plane[r1 * cw + x])
-                    * (1f / Merged.SCALE);
+                    * (1f / Planes.SCALE);
         }
     }
 

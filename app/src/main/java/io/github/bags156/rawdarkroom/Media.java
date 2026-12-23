@@ -53,6 +53,19 @@ public final class Media {
         return name == null || name.isEmpty() ? "photo" : name;
     }
 
+    /** When a photo was taken, in milliseconds, or 0 if its app does not say. */
+    public static long dateTaken(ContentResolver resolver, Uri uri) {
+        try (Cursor c = resolver.query(uri, new String[] {MediaStore.MediaColumns.DATE_TAKEN},
+                null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                return c.getLong(0);
+            }
+        } catch (RuntimeException ignored) {
+            // Unknown; Android reads it from the copy's EXIF instead.
+        }
+        return 0L;
+    }
+
     /** "IMG_1234.jpg" -> "IMG_1234". */
     public static String baseName(String name) {
         int dot = name.lastIndexOf('.');
@@ -68,11 +81,7 @@ public final class Media {
      * @param maxSide longest side in pixels, or 0 for full resolution
      */
     public static Bitmap decode(ContentResolver resolver, Uri uri, int maxSide) throws IOException {
-        return decode(ImageDecoder.createSource(resolver, uri), maxSide);
-    }
-
-    /** Like {@link #decode(ContentResolver, Uri, int)}, from any source (camera JPEG bytes, say). */
-    public static Bitmap decode(ImageDecoder.Source source, int maxSide) throws IOException {
+        ImageDecoder.Source source = ImageDecoder.createSource(resolver, uri);
         final ColorSpace srgb = ColorSpace.get(ColorSpace.Named.SRGB);
         final ColorSpace p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
         Bitmap bmp = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
@@ -114,35 +123,10 @@ public final class Media {
      */
     public static Uri saveJpeg(ContentResolver resolver, Bitmap bmp, String displayName,
             long dateTaken, int quality, Uri exifSource) throws IOException {
-        ExifInterface exif = null;
-        if (exifSource != null) {
-            try (InputStream in = openOriginal(resolver, exifSource)) {
-                exif = in == null ? null : new ExifInterface(in);
-            } catch (IOException | RuntimeException e) {
-                exif = null; // Metadata is optional.
-            }
-        }
-        final ExifInterface details = exif;
-        return saveJpeg(resolver, bmp, displayName, dateTaken, quality, OUTPUT_PATH,
-                exif == null ? null : target -> copyTags(details, target));
-    }
-
-    /** Fills in a saved photo's metadata. */
-    public interface Tagger {
-        void tag(ExifInterface target);
-    }
-
-    /**
-     * Saves a bitmap as a JPEG in {@code relativePath} (such as "DCIM/Camera") with the metadata
-     * {@code tagger} supplies, which may be null. Returns the new photo's Uri.
-     */
-    public static Uri saveJpeg(ContentResolver resolver, Bitmap bmp, String displayName,
-            long dateTaken, int quality, String relativePath, Tagger tagger)
-            throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName);
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath);
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, OUTPUT_PATH);
         if (dateTaken > 0) {
             // Sorts the photo by when it was taken, next to its original if it is a copy.
             values.put(MediaStore.Images.Media.DATE_TAKEN, dateTaken);
@@ -160,8 +144,8 @@ public final class Media {
                     throw new IOException("could not write the JPEG");
                 }
             }
-            if (tagger != null) {
-                writeTags(tagger, resolver, target);
+            if (exifSource != null) {
+                copyExif(resolver, exifSource, target);
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.Images.Media.IS_PENDING, 0);
@@ -180,36 +164,26 @@ public final class Media {
      * effort: a photo without readable metadata still saves.
      */
     public static void copyExif(ContentResolver resolver, Uri from, Uri to) {
+        ExifInterface source;
         try (InputStream in = openOriginal(resolver, from)) {
-            if (in != null) {
-                copyExif(new ExifInterface(in), resolver, to);
+            if (in == null) {
+                return;
             }
-        } catch (IOException | RuntimeException ignored) {
-            // Metadata is optional.
+            source = new ExifInterface(in);
+        } catch (IOException | RuntimeException e) {
+            return; // Metadata is optional.
         }
-    }
-
-    /** Copies capture details from {@code source} into the saved photo {@code to}. */
-    public static void copyExif(ExifInterface source, ContentResolver resolver, Uri to) {
-        writeTags(target -> copyTags(source, target), resolver, to);
-    }
-
-    public static void copyTags(ExifInterface source, ExifInterface target) {
-        for (String tag : EXIF_TAGS) {
-            String value = source.getAttribute(tag);
-            if (value != null) {
-                target.setAttribute(tag, value);
-            }
-        }
-    }
-
-    private static void writeTags(Tagger tagger, ContentResolver resolver, Uri to) {
         try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(to, "rw")) {
             if (pfd == null) {
                 return;
             }
             ExifInterface target = new ExifInterface(pfd.getFileDescriptor());
-            tagger.tag(target);
+            for (String tag : EXIF_TAGS) {
+                String value = source.getAttribute(tag);
+                if (value != null) {
+                    target.setAttribute(tag, value);
+                }
+            }
             // The pixels are already upright, so the photo must not carry a rotation flag.
             target.setAttribute(ExifInterface.TAG_ORIENTATION, "1");
             target.setAttribute(ExifInterface.TAG_SOFTWARE, "Raw Darkroom");

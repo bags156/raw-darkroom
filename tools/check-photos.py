@@ -1,79 +1,64 @@
-"""Checks photos fetched from the emulator, and prints small copies into the log as base64."""
+#!/usr/bin/env python3
+"""Checks the copies that tools/app-test.sh made, and prints small versions of them to the log."""
 import base64
 import glob
 import io
 import os
 import sys
 
-from PIL import Image, ImageStat
+import numpy as np
+from PIL import Image, ImageOps
 
 folder = sys.argv[1]
 bad = 0
-photos = sorted(glob.glob(os.path.join(folder, "*.jpg")))
-if not photos:
-    print("FAIL: no photos to check")
+
+
+def fail(message):
+    global bad
     bad = 1
-for path in photos:
-    data = open(path, "rb").read()
-    im = Image.open(io.BytesIO(data))
-    im.load()
-    stat = ImageStat.Stat(im.convert("RGB"))
-    exif = im.getexif()
-    detail = exif.get_ifd(0x8769)
-    print(os.path.basename(path), im.size, len(data) // 1024, "KB",
-          "mean", [round(m) for m in stat.mean], "spread", [round(s) for s in stat.stddev],
-          "model", exif.get(0x110), "taken", detail.get(0x9003), "iso", detail.get(0x8827),
-          "exposure", detail.get(0x829A), "gain map", b"hdrgm" in data)
-    if max(stat.stddev) < 4:
-        print("FAIL: the photo is blank")
-        bad = 1
-    if im.size[1] <= im.size[0]:
-        print("FAIL: the photo is not upright (the phone was held upright)")
-        bad = 1
-    if not detail.get(0x9003):
-        print("FAIL: no capture time")
-        bad = 1
+    print("FAIL:", message)
 
 
-def tints(path, exchange=False):
-    """How far each cell of a photo leans to red and to blue."""
-    small = Image.open(path).convert("RGB").resize((24, 32), Image.BOX)
-    if exchange:
-        small = Image.merge("RGB", small.split()[::-1])
-    data = small.convert("YCbCr").tobytes()
-    cells = [data[i:i + 3] for i in range(0, len(data), 3)]
-    out = []
-    for c in (1, 2):
-        values = [(p[c] - 128) / max(20, p[0]) for p in cells]
-        middle = sum(values) / len(values)
-        out += [v - middle for v in values]
-    return out
+def load(path):
+    im = Image.open(path)
+    return im, ImageOps.exif_transpose(im).convert("RGB")
 
 
-def alike(a, b):
-    size = (sum(x * x for x in a) * sum(y * y for y in b)) ** 0.5
-    return sum(x * y for x, y in zip(a, b)) / (size + 1e-9)
+def middle(im):
+    return float(np.median(np.asarray(im.convert("L").resize((400, 400)))))
 
 
-# With mistakes made on purpose, colours must still be those of the first photo.
-first = os.path.join(folder, "back.jpg")
-for path in sorted(glob.glob(os.path.join(folder, "back-fault-*.jpg"))):
-    if os.path.exists(first):
-        right = alike(tints(first), tints(path))
-        wrong = alike(tints(first), tints(path, True))
-        print(os.path.basename(path), "colours follow the first photo: %.2f, red and blue exchanged:"
-              " %.2f" % (right, wrong))
-        if right < 0.5 or right < wrong + 0.25:
-            print("FAIL: red and blue have changed places")
-            bad = 1
-for path in photos + sorted(glob.glob(os.path.join(folder, "*.png"))):
-    try:
-        im = Image.open(path).convert("RGB")
-    except OSError as e:
-        print("unreadable", path, e)
+for name in ("portrait", "shade", "coffee", "cat"):
+    after = f"{folder}/{name}-after.jpg"
+    if not os.path.exists(after):
+        fail(f"{name}: no copy")
         continue
-    im.thumbnail((560, 560))
+    raw_b, b = load(f"{folder}/{name}-before.jpg")
+    raw_a, a = load(after)
+    if a.size != b.size:
+        fail(f"{name}: {b.size} became {a.size}")
+        continue
+    details = raw_a.getexif()
+    if details.get(0x0110) != "Test camera" or details.get(0x0112, 1) != 1:
+        fail(f"{name}: details lost, or turned twice")
+    x = np.asarray(b.resize((300, 300))).astype(float)
+    y = np.asarray(a.resize((300, 300))).astype(float)
+    same = np.corrcoef(x.ravel(), y.ravel())[0, 1]
+    change = np.abs(x - y).mean()
+    print(f"{name}: {a.size}, middle {middle(b):.0f} -> {middle(a):.0f}, change {change:.1f}, likeness {same:.3f}")
+    if same < 0.93:
+        fail(f"{name}: does not look like the original")
+    if change < 1.5:
+        fail(f"{name}: nothing was done")
+if os.path.exists(f"{folder}/shade-after.jpg"):
+    if middle(load(f"{folder}/shade-after.jpg")[1]) < middle(load(f"{folder}/shade-before.jpg")[1]) + 6:
+        fail("the photo in the shade should get lighter")
+
+for path in sorted(glob.glob(folder + "/*.jpg") + glob.glob(folder + "/*.png")):
+    im = Image.open(path)
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((900, 900) if "screen" in path else (640, 640))
     out = io.BytesIO()
-    im.save(out, "JPEG", quality=80)
+    im.save(out, "JPEG", quality=82)
     print("IMAGE " + os.path.basename(path) + " " + base64.b64encode(out.getvalue()).decode())
 sys.exit(bad)
