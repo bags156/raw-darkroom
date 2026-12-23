@@ -425,7 +425,8 @@ public final class Retoucher {
                             float s = (vivid - STRONG) * (1f / (STRONGEST - STRONG));
                             gain = 1f + (gain - 1f) * (1f - 0.8f * (s < 0f ? 0f : (s > 1f ? 1f : s)));
                         }
-                        gain = 1f + (gain - 1f) * (1f - 0.5f * skin)
+                        // Skin must not turn ruddy.
+                        gain = 1f + (gain - 1f) * (1f - (gain > 1f ? 0.85f : 0.5f) * skin)
                                 * (vivid < 6f ? vivid * (1f / 6f) : 1f);
                         float up = (n > 1f ? n : 1f) / (l > 1f ? l : 1f);
                         up = up < 0.3f ? 0.3f : (up > 2f ? 2f : up);

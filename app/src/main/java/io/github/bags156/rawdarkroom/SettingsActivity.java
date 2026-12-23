@@ -85,6 +85,7 @@ public class SettingsActivity extends Activity
             }
         });
         row.addView(autoSwitch);
+        row.setOnClickListener(v -> autoSwitch.toggle());
         list.addView(row, Ui.matchWidth());
         fix = Ui.link(this, "");
         list.addView(fix, Ui.matchWidth(this, 4));

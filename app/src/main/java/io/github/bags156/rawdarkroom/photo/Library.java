@@ -18,6 +18,10 @@ final class Library {
     private static final int ROW = 1 + CONTENT + Eye.AREAS;
     /** Kinds of scene that have a say. */
     private static final int NEIGHBOURS = 12;
+    /** Families of words. */
+    private static final int PEOPLE = 0;
+    private static final int ANIMALS = 1;
+    private static final int UNSURE = 9;
     private static final int PIXELS = Taste.SIDE * Taste.SIDE;
 
     /** What was found for a photo. */
@@ -154,7 +158,7 @@ final class Library {
         }
 
         Match m = new Match();
-        name(mark, m);
+        name(mark, areas[Edit.PERSON], m);
 
         // The most similar scenes, the nearer the more they count.
         int n = scenes.length;
@@ -367,7 +371,7 @@ final class Library {
     }
 
     /** Puts what is in the photo into words, but only as far as that is fairly certain. */
-    private void name(float[] mark, Match m) {
+    private void name(float[] mark, float[] people, Match m) {
         int n = word.length;
         double[] p = new double[n];
         double most = Double.NEGATIVE_INFINITY;
@@ -396,11 +400,24 @@ final class Library {
             s[1] = Math.max(s[1], (fit[i] - askedMean[i]) / askedSpread[i]);
         }
         int first = -1;
+        int likely = 0;
         for (int i = 0; i < found.size(); i++) {
-            if (sure.get(i)[0] >= 0.4 && sure.get(i)[1] >= 1.3
-                    && (first < 0 || sure.get(i)[0] > sure.get(first)[0])) {
+            double[] s = sure.get(i);
+            boolean certain = s[2] == UNSURE ? s[0] >= 0.9 && s[1] >= 4 : s[0] >= 0.4 && s[1] >= 1.3;
+            if (certain && (first < 0 || s[0] > sure.get(first)[0])) {
                 first = i;
             }
+            if (s[0] > sure.get(likely)[0]) {
+                likely = i;
+            }
+        }
+        // A picture filled by a person is about the person, whatever they wear or stand next to.
+        double filled = 0;
+        for (float v : people) {
+            filled += v / people.length;
+        }
+        if (filled > 0.28 && sure.get(likely)[2] != ANIMALS) {
+            first = found.indexOf("People");
         }
         if (first < 0) {
             return;
@@ -409,9 +426,9 @@ final class Library {
         int second = -1;
         for (int i = 0; i < found.size(); i++) {
             double[] s = sure.get(i);
-            // One kind of thing is only named once. People, and what does not fit elsewhere, are only
+            // One kind of thing is only named once. People, and what is easily mistaken, are only
             // named when that is certain.
-            if (i != first && s[2] != sure.get(first)[2] && s[2] != 0 && s[2] != 9
+            if (i != first && s[2] != sure.get(first)[2] && s[2] != PEOPLE && s[2] != UNSURE
                     && s[0] >= 0.02 && s[1] >= 1.7
                     && (second < 0 || s[1] > sure.get(second)[1])) {
                 second = i;

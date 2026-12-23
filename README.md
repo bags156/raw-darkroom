@@ -1,13 +1,13 @@
 # Raw Darkroom
 
-A photo editor for Android that does the editing itself. Open a photo; the app looks at what is in it
-and edits its light and colour the way it learned from 25,000 photos by photographers. One slider
-makes that weaker or stronger.
+A photo editor for Android that finds photos like yours and works back to how those were edited. Open
+a photo; the app says what it sees, compares it with a library of 25,000 photos by photographers, and
+offers the looks they gave to photos like it, worked out for yours. The best match is chosen already.
 
-- **Open a photo**, or share one to the app from your gallery. Compare before and after, save a
-  full-size copy, or share it.
-- **New photos automatically.** If you like, every photo you take with your camera gets an improved
-  copy a few seconds later.
+- **Your photos in a grid.** Tap one, choose a look, save. A slider makes the look weaker or stronger.
+- **It learns your taste.** Looks you save come sooner the next time.
+- **New photos automatically.** If you like, every photo you take with your camera gets an edited copy
+  in its best match a few seconds later.
 - **The RAW darkroom.** Develop RAW (DNG) files, with sliders for the ones that need a nudge.
 
 Originals are never changed. No account, no cloud, no analytics and no Internet permission: photos
@@ -22,35 +22,42 @@ Up to version 0.9 this was a camera app with an engine of its own for RAW bursts
 turned out to be the better camera, so version 1.0 is an editor only. The camera is still there at
 the tag [v0.9.1](https://github.com/bags156/raw-darkroom/tree/v0.9.1).
 
-## Improving a photo
+## Editing a photo
 
-**Open photos** on the home screen takes one photo or many. One opens on the screen; several are
-improved and saved one after the other. The app is also in the Share and Edit menus of other apps.
+The home screen shows the photos on the phone, and under **Edited** the copies this app made. The app is
+also in the Share and Edit menus of other apps. Several photos shared at once are each saved in their
+best match.
 
-- **Drag the divider** to compare the original with the improved photo.
-- **Strength** makes the edit weaker or stronger. 100% is what the app thinks suits the photo; it goes
-  up to 150%.
-- **Save copy** writes `<original>_edited.jpg` to `Pictures/RawDarkroom` at full size, with capture
-  time, camera, exposure and location. **Share** saves it first if needed.
+- **Looks** are under the photo, the best match first. **Original** is at the start of the row.
+- **Hold the photo** to see the original. Pinch or double-tap to look closer.
+- **Strength** goes from the original (0%) to the look (100%).
+- **Save** writes `<original>_edited.jpg` to `Pictures/RawDarkroom` at full size, with capture time,
+  camera, exposure and location. **Share** saves it first if needed.
 
 What happens to a photo (`photo/Retoucher.java`):
 
 1. **It looks at the photo.** A neural network recognises the kind of scene, and roughly where there
    is sky, people, plants, water or something solid (`photo/Eye.java`).
-2. **It decides on an edit.** Two small networks turn that, and the light of each area, into 34
-   numbers: a tone curve; light, contrast, colour and hue for each area; light and warmth for skin;
-   tints (`photo/Taste.java`, `photo/Edit.java`). They learned it by restoring 25,000 good photos that
-   had been spoiled on purpose, see `tools/learn`.
-3. **It carries that out** at full size. Areas follow the edges in the photo, without glows. A face
-   may get lighter, never darker. Strong colours do not turn neon.
+2. **It repairs what needs it**, gently: a pale sky, a face in the shade (`photo/Taste.java`,
+   `photo/Edit.java`).
+3. **It finds the most similar scenes** among 400 that the library was sorted into, and which looks
+   photographers chose for them (`photo/Library.java`).
+4. **It works back to the edit.** A look says how photos in it differ from others with the same
+   content: their light, the tint of shadows and highlights, and each family of colours. From that the
+   app subtracts what this photo already has. So the same look is a different edit for each photo
+   (`photo/Look.java`).
+5. **It orders the looks**: by what is usual for such scenes, by how much the result should please, and
+   by what you saved before. Looks that would make the photo dark, pale or more tinted come later.
 
-Two photos of different things get different edits. Detail and noise are left as the camera made them.
+Areas follow the edges in the photo, without glows. A look hardly darkens faces, does not wash out the
+sky or turn it purple, and strong colours do not turn neon. Detail and noise are left as the camera
+made them.
 
 Display P3 photos keep their wide colours, and Ultra HDR photos their brighter highlights.
 
 ## New photos automatically
 
-Turn on **Improve new photos automatically** and allow access to all photos. Android starts the app
+Turn on **Edit new photos automatically** in the settings and allow access to all photos. Android starts the app
 for a moment whenever the photo library changes (`auto/AutoConvert.java`); there is no notification
 and nothing keeps running. A photo is left alone for 8 seconds first, because the camera may still
 be working on it. On ColorOS, also turn on Auto launch and Allow background activity for the app, or
@@ -58,8 +65,8 @@ photos can arrive hours late.
 
 ## The RAW darkroom
 
-For DNG files, such as those from the camera's Master mode. Open it at the bottom of the home
-screen, or share a DNG to Raw Darkroom. It does the work for you:
+For DNG files, such as those from the camera's Master mode. Open it from the settings, or
+share a DNG to Raw Darkroom. It does the work for you:
 
 1. **Give it photos.** Tap **Open**. DNG, JPEG, HEIF, PNG and WebP all work.
 2. **It develops each one automatically.** It measures the photo, then sets exposure, regional
@@ -106,15 +113,18 @@ To publish a new release, change `version.txt` (for example to `1.0.1`) and push
 
 ## Known limits
 
-- **It is a matter of taste.** The app learned from photos that people put online to be admired: deep
-  skies, clear contrast. Use the slider if that is more than you like.
-- **Rooms change less than landscapes.** Only a few hundred of the photos it learned from are indoors.
+- **The best match is a good guess, not a certainty.** Photographers give similar photos very different
+  looks: what is in a photo foretells the look only a little better than chance. That is why there is a
+  choice, and why the app learns from what you save.
+- **Rooms are matched less closely than landscapes.** Few of the photos in the library are indoors.
 - **It cannot bring back what the camera threw away**: detail that was smoothed over, blown-out
   highlights, motion blur.
-- **It can mistake what it sees**, such as a pale wall for a sky, and then edits it as such.
+- **It can mistake what it sees**, such as a pale wall for a sky, and then edits it as such. The word
+  above the looks (Lake, Indoors, Cat) is only shown when the app is fairly sure, and is still wrong at
+  times. It does not decide anything: the matching uses the whole fingerprint.
 - **Noise stays**, and brightening a dark photo makes it easier to see.
 - A photo the camera rewrites more than 8 seconds after taking it (very long night shots) may be
-  improved from the earlier version.
+  edited from the earlier version.
 - HDR photos in HEIC keep their brighter highlights only where Android can read them.
 - 50 MP photos need a few hundred MB of memory for a moment.
 
@@ -140,23 +150,25 @@ The RAW darkroom:
 
 ```
 app/src/main/java/io/github/bags156/rawdarkroom/
-  HomeActivity.java      open photos, automatic conversion, strength, recent photos
-  EditActivity.java      one photo: before and after, strength, save, share
-  CompareActivity.java   an earlier result, full screen
+  HomeActivity.java      the photos on the phone, and the edited ones
+  EditActivity.java      one photo: its looks, strength, save, share
+  SettingsActivity.java  automatic editing, and the way to the RAW darkroom
   MainActivity.java      the RAW darkroom
-  Media.java             reading and saving photos, with their colour space, HDR and details
-  auto/                  Converter (improves and saves), and the background job that watches for
-                         new photos
-  photo/                 the editor: Retoucher, Eye, Taste, and what they need. Pure Java.
+  Media.java             finding, reading and saving photos, with their colour space, HDR and details
+  auto/                  Converter (edits and saves), and the background job that watches for new
+                         photos
+  photo/                 the editor: Retoucher, Eye, Library, Look, Taste, and what they need. Pure
+                         Java.
   core/                  colour tables, Oklab, and the RAW darkroom's processing. Pure Java.
-  ui/                    the before-and-after view, the live preview, and the app's look
-tools/learn/             how the app learned to edit
+  ui/                    the photo with zoom, the row of looks, the live preview, and the app's style
+tools/learn/             how the app learned what it knows
 tools/app-test.sh        uses the app on an emulator and checks what it saves
 ```
 
 ## Tests
 
 `./gradlew testDebugUnitTest` checks the editor on drawn scenes: the networks decide as their originals
-do, every scene gets its own edit, faces do not get darker, nothing gets a glow. `connectedDebugAndroidTest` checks
+do, the looks on offer really differ, one look is a different edit for each photo, faces do not get
+dark, skies do not turn purple, nothing gets a glow. `connectedDebugAndroidTest` checks
 on a device that wide colours, HDR and capture details survive. The **App test** workflow does both
 and then uses the app on an emulator.
