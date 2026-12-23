@@ -18,10 +18,13 @@ public final class SameScene {
         final float[][] v;
         /** Middle brightness, 0..255. */
         public final float middle;
+        /** How bright the brightest twentieth of it is, 0..255. */
+        public final float bright;
 
         public Stamp(Merged m) {
             v = stamp(m, COLS, ROWS);
             middle = m.middle();
+            bright = brightOf(v);
         }
 
         /** A camera frame as it came; quick, because it looks at few of its pixels. */
@@ -34,6 +37,13 @@ public final class SameScene {
             float[] s = v[0].clone();
             Arrays.sort(s);
             middle = s[s.length / 2];
+            bright = brightOf(v);
+        }
+
+        private static float brightOf(float[][] v) {
+            float[] s = v[0].clone();
+            Arrays.sort(s);
+            return s[(int) (0.95f * (s.length - 1))];
         }
 
         /** The same with the two colour channels exchanged. */

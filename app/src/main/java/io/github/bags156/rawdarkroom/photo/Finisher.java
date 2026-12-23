@@ -98,6 +98,8 @@ public final class Finisher {
     private static final double HOLD = 0.26;
     /** The pro look may brighten the middle of a picture up to here, as a display value 0..1. */
     private static final float MOST_MIDDLE = 0.58f;
+    /** Whites this bright need no help, 0..1. */
+    private static final float WHITE_ENOUGH = 0.95f;
     /** The middle of a room should end up here, however dim the room is. */
     private static final double MID_ROOM = 107;
     /** Most stops of light to add for that. */
@@ -820,6 +822,11 @@ public final class Finisher {
             double most = Math.max(ev + (style.expected < 200f ? 0.8 : 0), -0.3 - filled);
             ev = Math.min(like, most);
         }
+        if (style.expected <= 0f && m.sensorWhite <= 0f && m.middle() > middle) {
+            // The phone's own picture, and it kept snow, paper or a white wall bright.
+            middle += 0.8 * (Math.min(225, m.middle()) - middle);
+            ev = style.toneMatch * (stopsOf(middle) - centre);
+        }
         if (m.sensorWhite > 0f) {
             // What filled the sensor was meant to be bright.
             ev = Math.max(ev, Math.log(0.6 * (1.0 - 0.75 * night)) / Math.log(2) - filled);
@@ -927,8 +934,38 @@ public final class Finisher {
                 strength *= (most - usual) / (becomes - usual);
             }
             look = pro.table(mix, strength, result.lampLight, ProLook.OPEN);
+            float is = brightest(seen, look);
+            float phone = style.expectedBright > 0f ? style.expectedBright
+                    : (m.sensorWhite > 0f ? 0f : new SameScene.Stamp(m).bright);
+            float want = Math.min(WHITE_ENOUGH, phone / 255f);
+            if (is > 0.6f && want > is) {
+                // Clouds, paper and white walls must not be greyer than in the phone's picture.
+                look = pro.table(mix, strength, result.lampLight, ProLook.OPEN, is,
+                        Math.min(want, is * 1.2f));
+            }
             result.mix = mix;
         }
+    }
+
+    /** How bright a look makes the brightest twentieth of the picture, 0..1, detail aside. */
+    private static float brightest(float[][] seen, Lut3D look) {
+        final int n = ProLook.SEEN;
+        final int cell = 8;
+        final int across = n / cell;
+        float[] cells = new float[across * across];
+        float[] rgb = new float[3];
+        for (int y = 0; y < n; y++) {
+            for (int x = 0; x < n; x++) {
+                for (int k = 0; k < 3; k++) {
+                    rgb[k] = 255f * seen[k][y * n + x];
+                }
+                look.sample(rgb);
+                cells[y / cell * across + x / cell] += (0.299f * rgb[0] + 0.587f * rgb[1]
+                        + 0.114f * rgb[2]) / (255f * cell * cell);
+            }
+        }
+        Arrays.sort(cells);
+        return cells[(int) (0.95f * (cells.length - 1))];
     }
 
     /** The picture as the pro look gets to see it: small, upright, with its tones but no detail. */

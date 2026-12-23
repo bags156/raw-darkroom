@@ -41,6 +41,8 @@ public final class Style {
     public float specks;
     /** Middle brightness, 0..255, of the phone's own picture of this scene; 0 if unknown. */
     public float expected;
+    /** The same for its brightest twentieth. */
+    public float expectedBright;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
     public float[][] faces = {};
 

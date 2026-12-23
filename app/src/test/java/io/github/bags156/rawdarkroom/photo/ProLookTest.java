@@ -115,4 +115,29 @@ public class ProLookTest {
     private static double hue(double r, double g, double b) {
         return Math.toDegrees(Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b));
     }
+
+    @Test
+    public void whitePaperAndBrightSkiesDoNotTurnGrey() throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            Rows rows = new Rows(pool, 2);
+            int w = 320;
+            int h = 240;
+            int[] px = new int[w * h];
+            for (int i = 0; i < px.length; i++) {
+                // Mostly white, with something dark green in a corner.
+                px[i] = i / w > 170 && i % w > 180 ? 0xFF2A5A34 : 0xFFF4F3EE;
+            }
+            Merged m = Merged.fromArgb(px, w, h, rows);
+            final int[] out = new int[w * h];
+            Finisher.finish(m, Style.camera(NaturalLook.Source.PHONE, true, 1f), rows,
+                    (band, y, n) -> System.arraycopy(band, 0, out, y * w, n * w));
+            int green = out[60 * w + 90] >> 8 & 255;
+            int beside = out[160 * w + 250] >> 8 & 255;
+            assertTrue("white came out at " + green, green >= 232);
+            assertTrue("glow: " + green + " and " + beside, Math.abs(green - beside) <= 8);
+        } finally {
+            pool.shutdown();
+        }
+    }
 }

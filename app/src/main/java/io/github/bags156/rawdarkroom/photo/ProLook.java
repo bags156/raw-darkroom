@@ -223,9 +223,14 @@ public final class ProLook {
      */
     public Lut3D table(final float[] weights, final float strength, final float lamp,
             final float open) {
+        return table(weights, strength, lamp, open, 1f, 1f);
+    }
+
+    /** The same, with what would come out at brightness {@code is} raised to {@code want}. */
+    Lut3D table(final float[] weights, final float strength, final float lamp, final float open,
+            final float is, final float want) {
         final double[] lab = new double[3];
         final double[] lin = new double[3];
-        final int white = 3 * (NODES * NODES * NODES - 1);
         return Lut3D.build(NODES, c -> {
             int i = 3 * ((int) Math.round(c[2] * (NODES - 1)) * NODES * NODES
                     + (int) Math.round(c[1] * (NODES - 1)) * NODES
@@ -234,7 +239,8 @@ public final class ProLook {
                     NaturalColour.decode(c[2]), lab);
             final double hueWas = Math.toDegrees(Math.atan2(lab[2], lab[1]));
             final double chromaWas = Math.hypot(lab[1], lab[2]);
-            double lightest = NaturalColour.smoothstep(0.82, 1, Math.min(c[0], Math.min(c[1], c[2])));
+            double lightest = NaturalColour.smoothstep(0.60, 0.92,
+                    Math.min(c[0], Math.min(c[1], c[2])));
             double dark = Math.max(c[0], Math.max(c[1], c[2]));
             // Its curve is steep near black. A phone's screen shows more there than a print does.
             double keep = open * (1 - NaturalColour.smoothstep(0.04, 0.30, dark));
@@ -243,10 +249,8 @@ public final class ProLook {
                         + weights[2] * tables[2][i + k];
                 v = Math.max(0, Math.min(1, v));
                 v += keep * Math.max(0, 0.9 * c[k] - v);
-                // White stays white.
-                double top = weights[0] * tables[0][white + k] + weights[1] * tables[1][white + k]
-                        + weights[2] * tables[2][white + k];
-                v += lightest * Math.max(0, 1 - top);
+                // White stays white, and what is nearly white does not turn grey next to it.
+                v += lightest * Math.max(0, c[k] - v);
                 c[k] += strength * (v - c[k]);
             }
             NaturalColour.linearSrgbToOklab(NaturalColour.decode(c[0]), NaturalColour.decode(c[1]),
@@ -265,6 +269,26 @@ public final class ProLook {
             for (int k = 0; k < 3; k++) {
                 c[k] = NaturalColour.encode(Math.max(0, Math.min(1, lin[k])));
             }
+            if (want > is) {
+                brighten(c, is, want);
+            }
         });
+    }
+
+    /** Raises the bright tones so that {@code is} becomes {@code want}; the middle stays. */
+    private static void brighten(double[] c, double is, double want) {
+        double light = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        double more = light < is
+                ? light * (1 + (want / is - 1) * NaturalColour.smoothstep(0.45 * is, is, light))
+                : want + (1 - want) * (light - is) / (1 - is);
+        if (light <= 0 || more <= light) {
+            return;
+        }
+        double most = Math.max(c[0], Math.max(c[1], c[2])) * more / light;
+        // A colour that no longer fits fades instead of changing its hue.
+        double keep = most > 1 ? (1 - more) / Math.max(1e-6, most - more) : 1;
+        for (int k = 0; k < 3; k++) {
+            c[k] = Math.max(0, Math.min(1, more + (c[k] * more / light - more) * keep));
+        }
     }
 }

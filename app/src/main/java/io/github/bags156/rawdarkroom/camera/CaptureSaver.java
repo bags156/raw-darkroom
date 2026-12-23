@@ -348,6 +348,7 @@ public final class CaptureSaver {
         setup.check(app, burst, o.merged, phone);
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
         style.expected = phone.middle;
+        style.expectedBright = phone.bright;
         float dirt = NightCleaner.need(o.merged);
         long cleaned = 0;
         if (dirt > 0f) {
