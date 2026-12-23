@@ -133,7 +133,8 @@ for s in range(SCENES):
     for k in range(LOOKS):
         x = m & (look == k)
         share[s, k] = popular[x].sum() / popular[m].sum()
-        there_does[s, k] = (style[x].sum(0) + 10 * does[k]) / (x.sum() + 10)
+        # Nothing that comes from fewer than five photos is written down.
+        there_does[s, k] = (style[x].sum(0) + 10 * does[k]) / (x.sum() + 10) if x.sum() >= 5 else does[k]
     share[s, LOOKS] = popular[m & grey].sum() / popular[m].sum()
 np.savez(out, scenes=S, photos=np.bincount(j, minlength=SCENES), share=share, does=there_does, everywhere=does)
 print('scenes of', np.bincount(j, minlength=SCENES).min(), 'to', np.bincount(j, minlength=SCENES).max(), 'photos')

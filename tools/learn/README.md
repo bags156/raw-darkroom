@@ -45,8 +45,8 @@ that are most usual for such scenes in 38% of cases, where chance gives 32%. Con
 style. The choice, and learning from what gets saved, matter more than the first suggestion.
 
 Neither the photos nor anything they could be restored from is in this repository or in the app:
-their terms allow learning from them, not passing them on. `looks.bin` holds averages over many photos,
-nothing about any single one.
+their terms allow learning from them, not passing them on. `looks.bin` holds averages, each over at least
+five photos, nothing about any single one.
 
 Published networks that rate photos were tried and dropped: tuning an edit to please them gives dark,
 harsh pictures.
