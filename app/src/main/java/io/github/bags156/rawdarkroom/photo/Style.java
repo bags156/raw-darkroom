@@ -15,6 +15,10 @@ public final class Style {
 
     /** Colour look applied last, or null for none. */
     public Look look;
+    /** Strength of the look that a network chooses for each picture, 0 for none; see {@link ProLook}. */
+    public float pro;
+    /** How far the picture must be turned to be upright, clockwise: 0, 90, 180 or 270. */
+    public int turn;
 
     /**
      * How far to move the picture's tones towards the brightness people expect of such a scene:
@@ -37,6 +41,8 @@ public final class Style {
     public float specks;
     /** Middle brightness, 0..255, of the phone's own picture of this scene; 0 if unknown. */
     public float expected;
+    /** The same for its brightest twentieth. */
+    public float expectedBright;
     /** Faces as {left, top, right, bottom}, 0..1 of the frame before turning it upright. */
     public float[][] faces = {};
 
@@ -87,7 +93,7 @@ public final class Style {
         detailMedium -= 0.35f * how * (detailMedium - 1f);
     }
 
-    /** The camera's rendering, with the Natural look at a strength or without it. */
+    /** The camera's rendering, with the look at a strength or without it. */
     public static Style camera(NaturalLook.Source source, boolean natural, float strength) {
         Style s = new Style();
         boolean raw = source == NaturalLook.Source.RAW;
@@ -108,7 +114,19 @@ public final class Style {
             s.clarity = 1.10f;
             s.maxBlack = 0.008f;
         }
-        if (natural && strength > 0f) {
+        if (natural && strength > 0f && ProLook.get() != null) {
+            // The network was taught on plain pictures, and brings contrast and colour itself.
+            float k = Math.min(1f, strength);
+            s.pro = raw ? k : ProLook.ON_FINISHED * k;
+            s.contrast = (raw ? 0.45f : 0.20f) * (1f - k);
+            s.saturation = 1f + (raw ? 0.18f : 0.10f) * (1f - k);
+            s.vibrance = 0.22f * (1f - k) + 0.08f * k;
+            s.clarity = 1f + (s.clarity - 1f) * 0.65f;
+            s.detailFine = 1f + (s.detailFine - 1f) * 0.65f;
+            s.detailMedium = 1f + (s.detailMedium - 1f) * 0.65f;
+            s.detailCoarse = 1f + (s.detailCoarse - 1f) * 0.65f;
+            s.maxBlack *= 0.25f;
+        } else if (natural && strength > 0f) {
             // The look brings most of the contrast and colour; fade the plain ones out for it.
             float k = Math.min(1f, strength);
             s.look = new NaturalLook(source, strength);

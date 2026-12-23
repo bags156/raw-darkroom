@@ -9,13 +9,14 @@ import io.github.bags156.rawdarkroom.core.Lut3D;
 import io.github.bags156.rawdarkroom.core.NaturalColour;
 import io.github.bags156.rawdarkroom.core.NaturalColour.Gamut;
 import io.github.bags156.rawdarkroom.core.RgbaPixels;
+import io.github.bags156.rawdarkroom.photo.ProLook;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Applies Natural Colour to one photo and saves the copy. Thread-safe. */
+/** Applies the pro look to one photo and saves the copy. Thread-safe. */
 public final class Converter {
 
     public static final int JPEG_QUALITY = 95;
@@ -30,25 +31,33 @@ public final class Converter {
         return t;
     });
 
-    private static final Object LUT_LOCK = new Object();
-    private static Lut3D cachedLut;
-    private static Gamut cachedGamut;
-    private static float cachedStrength = -1f;
-
     private Converter() {
     }
 
-    /** The baked profile for a gamut and strength. Building takes a moment, so it is cached. */
-    public static Lut3D lut(Gamut gamut, float strength) {
-        float s = Math.round(strength * 100f) / 100f;
-        synchronized (LUT_LOCK) {
-            if (cachedLut == null || cachedGamut != gamut || cachedStrength != s) {
-                cachedLut = NaturalColour.build(gamut, s);
-                cachedGamut = gamut;
-                cachedStrength = s;
-            }
-            return cachedLut;
+    /** The table that suits this photo best, for the photo's own colour space. */
+    public static Lut3D lut(Bitmap bmp, float strength) {
+        ProLook pro = ProLook.get();
+        if (pro == null) {
+            return NaturalColour.build(gamutOf(bmp), strength);
         }
+        // In steps, because one big step would skip most of the pixels.
+        Bitmap small = bmp;
+        while (small.getWidth() > 2 * ProLook.SEEN && small.getHeight() > 2 * ProLook.SEEN) {
+            Bitmap half = Bitmap.createScaledBitmap(small, small.getWidth() / 2,
+                    small.getHeight() / 2, true);
+            if (small != bmp) {
+                small.recycle();
+            }
+            small = half;
+        }
+        int w = small.getWidth();
+        int h = small.getHeight();
+        int[] px = new int[w * h];
+        small.getPixels(px, 0, w, 0, 0, w, h);
+        if (small != bmp) {
+            small.recycle();
+        }
+        return pro.forPicture(px, w, h, strength);
     }
 
     public static Gamut gamutOf(Bitmap bmp) {
@@ -56,7 +65,7 @@ public final class Converter {
     }
 
     /**
-     * Decodes {@code source} at full resolution, applies Natural Colour and saves the copy to
+     * Decodes {@code source} at full resolution, applies the look and saves the copy to
      * Pictures/RawDarkroom. Blocking; returns the copy's Uri.
      *
      * @param name      the original's file name
@@ -66,7 +75,7 @@ public final class Converter {
             float strength) throws IOException, InterruptedException {
         Bitmap bmp = Media.decode(resolver, source, 0);
         try {
-            apply(bmp, lut(gamutOf(bmp), strength));
+            apply(bmp, lut(bmp, strength));
             return Media.saveJpeg(resolver, bmp, Media.baseName(name) + SUFFIX + ".jpg",
                     dateTaken, JPEG_QUALITY, source);
         } finally {

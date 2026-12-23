@@ -23,10 +23,12 @@ import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.core.Lut3D;
 import io.github.bags156.rawdarkroom.photo.BurstMerger;
 import io.github.bags156.rawdarkroom.photo.Finisher;
+import io.github.bags156.rawdarkroom.photo.Glimpse;
 import io.github.bags156.rawdarkroom.photo.Frame;
 import io.github.bags156.rawdarkroom.photo.Merged;
 import io.github.bags156.rawdarkroom.photo.Native;
 import io.github.bags156.rawdarkroom.photo.NaturalLook;
+import io.github.bags156.rawdarkroom.photo.ProLook;
 import io.github.bags156.rawdarkroom.photo.NightCleaner;
 import io.github.bags156.rawdarkroom.photo.Plain;
 import io.github.bags156.rawdarkroom.photo.PreviewLook;
@@ -121,9 +123,19 @@ public final class CaptureSaver {
         return Style.camera(NaturalLook.Source.PHONE, look, strength);
     }
 
-    /** A table that makes the viewfinder look like the finished photo. */
-    public static Lut3D viewfinderLook(boolean look, float strength) {
-        return PreviewLook.build(style(look, strength));
+    /**
+     * A table that makes the viewfinder look like the finished photo.
+     *
+     * @param mix from {@link #viewfinderMix}, or null for a usual scene
+     */
+    public static Lut3D viewfinderLook(boolean look, float strength, float[] mix) {
+        return PreviewLook.build(style(look, strength), mix);
+    }
+
+    /** What the pro look would do with what is in view; null if it is not there. */
+    public static float[] viewfinderMix(Glimpse g) {
+        ProLook pro = ProLook.get();
+        return pro == null ? null : pro.weigh(ProLook.small(g.picture(), g.width, g.height));
     }
 
     // ------------------------------------------------------------------------------- Queueing
@@ -336,6 +348,7 @@ public final class CaptureSaver {
         setup.check(app, burst, o.merged, phone);
         Style style = Style.camera(NaturalLook.Source.RAW, look, strength);
         style.expected = phone.middle;
+        style.expectedBright = phone.bright;
         float dirt = NightCleaner.need(o.merged);
         long cleaned = 0;
         if (dirt > 0f) {
@@ -366,7 +379,7 @@ public final class CaptureSaver {
                         + "%d normal, %d short, %d long frames; %.0f%% agreed\n"
                         + "Dark frames ×%.2f, long ×%.2f of what was reported; lamp light %.0f%% (%.2f)\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, night %.1f, faces %d, HDR %s\n"
-                        + "Phone's own picture %.0f, room %.0f%%, tint %+.1f%%\n"
+                        + "Phone's own picture %.0f, room %.0f%%, tint %+.1f%%, look %s\n"
                         + "Merge %d ms, night cleaning %d ms (%.0f%%), finish %d ms, memory %d of %d MB\n"
                         + "%s, noise ×%.1f",
                 o.merged.width, o.merged.height, burst.raw.lens, burst.zoom, burst.iso,
@@ -374,7 +387,7 @@ public final class CaptureSaver {
                 o.darkMatch, o.longMatch, 100 * r.lampLight, burst.whiteBalance,
                 r.noise, r.exposureStops, r.shadowLift, style.night, burst.faces.length,
                 r.gainMap != null ? "yes" : "no", style.expected, 100 * r.room, 100 * r.tint,
-                mergedAt - started, cleaned, 100 * dirt,
+                mixed(r), mergedAt - started, cleaned, 100 * dirt,
                 done - mergedAt - cleaned,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
                 Runtime.getRuntime().maxMemory() >> 20, setup.notes, o.noiseCorrection);
@@ -425,6 +438,7 @@ public final class CaptureSaver {
             Finisher.Result[] result) throws InterruptedException {
         final int w = merged.width;
         final int h = merged.height;
+        style.turn = rotation;
         boolean turned = rotation == 90 || rotation == 270;
         Bitmap out = Bitmap.createBitmap(turned ? h : w, turned ? w : h, Bitmap.Config.ARGB_8888,
                 false, ColorSpace.get(ColorSpace.Named.SRGB));
@@ -438,7 +452,9 @@ public final class CaptureSaver {
 
     /** The style's look as set for an ordinary scene, or null. */
     private static Lut3D usual(Style style) {
-        return style.look == null ? null : style.look.forScene(new Scene());
+        ProLook pro = style.pro > 0f ? ProLook.get() : null;
+        return pro != null ? pro.usual(style.pro)
+                : (style.look == null ? null : style.look.forScene(new Scene()));
     }
 
     private static Bitmap plain(Burst burst, Lut3D look) throws InterruptedException {
@@ -551,8 +567,9 @@ public final class CaptureSaver {
         } catch (RuntimeException | OutOfMemoryError e) {
             Log.e(TAG, "full processing failed", e);
             photo = source;
-            if (style.look != null) {
-                Converter.apply(source, usual(style));
+            Lut3D table = usual(style);
+            if (table != null) {
+                Converter.apply(source, table);
             }
             how = "Saved a single frame: " + reason(e);
         }
@@ -628,15 +645,21 @@ public final class CaptureSaver {
         return String.format(Locale.US, "%d×%d, camera %s at %.2f×, ISO %d, %s s\n"
                         + "%d frames merged, %d of %d dark frames used%s\n"
                         + "Noise %.1f, exposure %+.1f, shadows %+.1f stops, HDR %s\n"
-                        + "Phone's own picture %.0f, room %.0f%%, lamp light %.0f%%, tint %+.1f%%\n"
+                        + "Phone's own picture %.0f, room %.0f%%, lamp light %.0f%%, tint %+.1f%%, look %s\n"
                         + "Merge %d ms, finish %d ms, memory %d of %d MB",
                 b.width, b.height, b.cameraId, b.zoom, b.iso, shutter(b.exposureNs),
                 m.frames, m.darkFrames, dark,
                 m.darkFrames > 0 ? String.format(Locale.US, " (%.1f× darker)", m.headroom) : "",
                 r.noise, r.exposureStops, r.shadowLift, r.gainMap != null ? "yes" : "no",
-                m.middle(), 100 * r.room, 100 * r.lampLight, 100 * r.tint, mergeMs, finishMs,
+                m.middle(), 100 * r.room, 100 * r.lampLight, 100 * r.tint, mixed(r),
+                mergeMs, finishMs,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20,
                 Runtime.getRuntime().maxMemory() >> 20);
+    }
+
+    private static String mixed(Finisher.Result r) {
+        return r.mix == null ? "plain"
+                : String.format(Locale.US, "%.2f/%.2f/%.2f", r.mix[0], r.mix[1], r.mix[2]);
     }
 
     private static String shutter(long ns) {

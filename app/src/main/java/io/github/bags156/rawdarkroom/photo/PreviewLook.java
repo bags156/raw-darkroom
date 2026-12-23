@@ -4,7 +4,7 @@ import io.github.bags156.rawdarkroom.core.Lut3D;
 
 /**
  * A colour table that makes the live viewfinder look like the finished photo: the same contrast,
- * colourfulness and colour look. The parts that depend on the scene or on several frames
+ * colourfulness and colour look, chosen for what is in view. The parts that depend on the scene or on several frames
  * (highlight recovery, regional tone, noise, detail) only happen in the photo.
  */
 public final class PreviewLook {
@@ -12,9 +12,13 @@ public final class PreviewLook {
     private PreviewLook() {
     }
 
-    public static Lut3D build(final Style style) {
+    /** @param mix how the pro look mixes its tables for what is in view, or null for the usual */
+    public static Lut3D build(final Style style, float[] mix) {
         final float[] rgb = new float[3];
-        final Lut3D look = style.look == null ? null : style.look.forScene(new Scene());
+        ProLook pro = style.pro > 0f ? ProLook.get() : null;
+        final Lut3D look = pro != null ? (mix == null ? pro.usual(style.pro)
+                : pro.table(mix, style.pro, 0f, ProLook.OPEN))
+                : (style.look == null ? null : style.look.forScene(new Scene()));
         return Lut3D.build(33, c -> {
             float r = Curves.linear((float) c[0] * 255f);
             float g = Curves.linear((float) c[1] * 255f);

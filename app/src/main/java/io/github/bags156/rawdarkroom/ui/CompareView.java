@@ -29,7 +29,7 @@ public final class CompareView extends View {
     private boolean autoHeight;
     private float cornerRadius;
     private String beforeLabel = "Original";
-    private String afterLabel = "Natural";
+    private String afterLabel = "Pro look";
 
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);

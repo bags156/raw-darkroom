@@ -120,10 +120,10 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
 
         // Header.
         content.addView(Ui.overline(this, "Raw Darkroom"));
-        TextView title = Ui.text(this, "Natural Colour", 32, Ui.TEXT, true);
+        TextView title = Ui.text(this, "Pro look", 32, Ui.TEXT, true);
         content.addView(title, Ui.matchWidth(this, 4));
         TextView subtitle = Ui.text(this,
-                "Hasselblad-inspired colour for every photo you take.", 15, Ui.TEXT_2, false);
+                "Every photo toned the way a professional would, by itself.", 15, Ui.TEXT_2, false);
         content.addView(subtitle, Ui.matchWidth(this, 6));
 
         // Latest photo, before and after.
@@ -213,7 +213,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         strengthBar = new SeekBar(this);
         strengthBar.setMax(100);
         Ui.tint(strengthBar);
-        strengthBar.setContentDescription("Strength of the Natural Colour look");
+        strengthBar.setContentDescription("Strength of the pro look");
         strengthBar.setProgress(Math.round(AutoSettings.strength(this) * 100f));
         showStrength(strengthBar.getProgress());
         strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -550,7 +550,7 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
         if (copy == null) {
             return null;
         }
-        Converter.apply(copy, Converter.lut(Converter.gamutOf(copy), strength));
+        Converter.apply(copy, Converter.lut(copy, strength));
         return copy;
     }
 

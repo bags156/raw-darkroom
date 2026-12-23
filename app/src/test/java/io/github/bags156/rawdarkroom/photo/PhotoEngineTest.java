@@ -368,7 +368,7 @@ public class PhotoEngineTest {
 
     @Test
     public void theViewfinderTableKeepsBlackWhiteAndGrey() {
-        Lut3D lut = PreviewLook.build(natural());
+        Lut3D lut = PreviewLook.build(natural(), null);
         int[] px = {0xFF000000, 0xFFFFFFFF, 0xFF808080};
         lut.apply(px, 0, 3);
         assertEquals(0xFF000000, px[0]);

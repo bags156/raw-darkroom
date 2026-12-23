@@ -6,31 +6,31 @@ phones.
 - **The camera.** Every photo is a burst of up to 20 frames, taken as RAW where the phone allows
   it: normal frames are aligned and merged to remove noise, short ones bring back blown-out
   highlights and long ones open the shadows. The result is tone mapped, sharpened and given
-  Natural Colour: accurate hues, believable skin, deep skies, highlights that fade to
-  white. The viewfinder shows the look live; touch and hold it to see the plain camera image.
+  the pro look: a small network looks at each photo and tones it the way a professional
+  retoucher would. The viewfinder shows it live; touch and hold it to see the plain camera image.
 - **Stock-camera conversion.** For shots you still take with the built-in camera (video, or a
-  lens ColorOS keeps to itself), the app can save a Natural Colour copy of each one
-  automatically.
+  lens ColorOS keeps to itself), the app can save a copy of each one with
+  the pro look automatically.
 - **The RAW darkroom.** Develop RAW (DNG) files, or any photo, with automatic exposure, regional
   shadows and highlights, and a film-style look.
 
 No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
 Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
 
-**Status: v0.8. The photo engine is unit-tested and was tuned on real handheld phone bursts and
+**Status: v0.9. The photo engine is unit-tested and was tuned on real handheld phone bursts and
 RAW files from other cameras. Taking, processing and saving photos, RAW bursts included, is tested
 on an Android emulator with virtual cameras. It has not been measured or tuned on a OnePlus 15
 yet.** See "Known limits".
 
-This is an independent project. Natural Colour is a hand-tuned interpretation (tuned by eye) of
-the natural-colour look. It is not measured from, derived from, or affiliated with Hasselblad's
-or OnePlus's processing.
+This is an independent project, not affiliated with Hasselblad or OnePlus. The pro look builds on
+[Image-Adaptive 3D Lookup Tables](https://github.com/HuiZeng/Image-Adaptive-3DLUT) (Apache License
+2.0), see `tools/look`.
 
 ## The camera
 
 Opening the app opens the camera. Allow camera access the first time.
 
-- **Shutter**, or either **volume key**. The shutter's centre is orange while Natural Colour is
+- **Shutter**, or either **volume key**. The shutter's centre is orange while the pro look is
   on; a thin arc circles it while photos are still being saved. Photos go to `DCIM/Camera` as
   `IMG_<date>_<time>.jpg`, so they sit in your gallery's Camera album, with the camera's EXIF
   (exposure, lens, time).
@@ -39,12 +39,12 @@ Opening the app opens the camera. Allow camera access the first time.
   the telephoto's picture; pinch for
   anything in between. The lens test shows which lenses that is.
 - **Tap** to focus and meter on a point (held for 8 seconds). **Touch and hold** to see the
-  photo without Natural Colour.
-- **NATURAL** (top) turns the look on or off for the viewfinder and the photos. **FLASH**
+  photo without the look.
+- **PRO LOOK** (top) turns the look on or off for the viewfinder and the photos. **FLASH**
   cycles off, auto and on.
 - **The thumbnail** opens the last photo in your gallery. **The arrows** switch to the selfie
   camera. **VIDEO** opens the stock camera's video mode.
-- **•••** opens settings: Natural Colour strength, stock-camera conversion, the darkroom and the
+- **•••** opens settings (a long press copies a report on the last photo): strength of the look, stock-camera conversion, the darkroom and the
   lens test.
 
 Controls turn with the phone, like the stock camera's, while the screen itself stays upright.
@@ -103,8 +103,9 @@ Controls turn with the phone, like the stock camera's, while the screen itself s
    bright ones by region, but only as far as the scene needs it. In a dim room, the middle
    comes out as bright as in a well-lit one, a lamp in view is held back, and a black corner does
    not lighten the rest along with it. A street at night stays dark.
-5. **Colour and HDR.** The Natural look, set for each scene (firmer in flat light and at night,
-   gentler in harsh light, calmer in lamp light and where colours are already vivid), then an Ultra HDR gain map, so
+5. **Colour and HDR.** The pro look: a network of 270,000 numbers, trained on 5,000 photos that a
+   professional retouched, mixes a colour table for this photo (`tools/look`). It is held back in
+   streets at night, and warm colours and skin keep their hue. Then an Ultra HDR gain map, so
    real highlights glow on an HDR screen (Android 14 and later).
 
 The slow steps of the RAW path run in machine code (`app/src/main/cpp`), several times faster than
@@ -156,31 +157,15 @@ it, and goes back to sleep. There is no notification and no always-running servi
 
 ## The camera's look
 
-The camera aims for the calm, clear rendering Hasselblad-era OnePlus phones were liked for: clean
-blacks, open shadows, a steady middle tone, skin and reds that keep their hue, and greens and skies
-that are never vivid (`core/FilmLook.java`, `photo/NaturalLook.java`).
+Each photo is toned for what is in it (`photo/ProLook.java`): brighter in a dim room, richer in a
+garden, gentler at dusk. `tools/look/README.md` tells where that comes from and how it was checked.
+If the network's file cannot be read, the older fixed look stands in (`core/FilmLook.java`,
+`photo/NaturalLook.java`).
 
-It was tuned by comparing brightness, colour and contrast statistics of published sample photos: six
-scenes shot on both a OnePlus 13 and a OnePlus 15, and 35 more from a OnePlus 13 review. Only
-those statistics were used. The app contains no photos, tables or code from Hasselblad, OPPO or
-OnePlus, and is not affiliated with them.
+## What happens to stock-camera photos
 
-## What Natural Colour does to stock-camera photos
-
-Everything happens in a perceptual colour space (Oklab), baked into a 3D lookup table:
-
-| | |
-|---|---|
-| Reds | slightly calmer, a touch less crimson |
-| Skin and orange | hues gathered gently together, a little lighter |
-| Yellows | a little calmer |
-| Greens | quieter, a little deeper |
-| Cyans | calmer, nudged towards blue |
-| Blues | deeper skies |
-| Purples, magentas | calmer |
-| Any very vivid colour | compressed softly instead of left neon |
-| Tone | a gentle film S-curve; colour fades in the brightest and darkest tones |
-| Neutrals | unchanged apart from a very slight mid-tone warmth |
+They get the pro look too, chosen for each photo, at four fifths of its strength because the phone
+has already added contrast and colour of its own.
 
 Display P3 photos are processed in Display P3, so their wide colours are kept, and Ultra HDR
 photos keep their HDR gain map.
@@ -257,13 +242,11 @@ The camera:
 - **About 12.5 MP photos**, the lenses' normal binned size. The lens test shows whether a full
   50 MP mode is available to apps.
 
-Natural Colour:
+The pro look:
 
-- **Tuned by eye, not measured.** Matched photo pairs from a OnePlus 12 or 13 (the same scenes
-  shot on both phones) would let the profile be fitted to the real thing. The parameters to fit
-  are the hue bands at the top of `core/NaturalColour.java`.
-- **It re-renders colour only.** Exposure, dynamic range and detail stay exactly as the stock
-  camera made them.
+- **It learned from other cameras.** The 5,000 photos it was taught on came from SLR cameras, few of
+  them in lamp light or at night.
+- **On stock-camera photos it changes tone and colour only.** Detail stays as the camera made it.
 - **Not yet run on a phone.** Things to watch on first use: whether ColorOS delays the background
   job, whether HDR photos still show their brighter highlights, and whether location data
   carries over.
@@ -295,7 +278,7 @@ The RAW darkroom:
 - `core/Pipeline.java`: the colour and tone maths. Pure Java, thread-safe, unit-tested.
 - `core/LocalMap.java`: the blurred brightness map behind regional shadows and highlights.
 - `core/AutoTune.java`: the on-device analysis that proposes slider values.
-- `core/NaturalColour.java`: the Natural Colour look, baked into a table. Pure Java, unit-tested.
+- `core/NaturalColour.java`: the colour arithmetic, and the older fixed look for photos. Pure Java, unit-tested.
 - `core/FilmLook.java`: the camera's colour look. Pure Java, unit-tested.
 - `core/Lut3D.java`: the 3D lookup table with tetrahedral interpolation.
 - `auto/AutoConvert.java`: the background job (JobScheduler, triggered by new photos).

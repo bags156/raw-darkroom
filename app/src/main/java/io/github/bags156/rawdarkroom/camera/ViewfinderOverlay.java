@@ -112,7 +112,7 @@ public final class ViewfinderOverlay extends View {
             }
         });
         setContentDescription("Viewfinder. Tap to focus, pinch to zoom, touch and hold to see the "
-                + "photo without Natural Colour.");
+                + "photo without the look.");
     }
 
     public void setListener(Listener listener) {
