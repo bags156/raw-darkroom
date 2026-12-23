@@ -60,8 +60,7 @@ jobs:
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" \
-            "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" > /dev/null
 
       - name: Unit tests and signed release build
         if: steps.version.outputs.publish == 'true'

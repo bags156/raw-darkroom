@@ -1,183 +1,67 @@
 # Raw Darkroom
 
-A camera app for the OnePlus 15, built to bring back the colour of the Hasselblad-era OnePlus
-phones.
+A photo editor for Android that does the editing itself. Open a photo and its light, colour and
+detail are improved to suit it; one slider says how much of that to keep.
 
-- **The camera.** Every photo is a burst of up to 20 frames, taken as RAW where the phone allows
-  it: normal frames are aligned and merged to remove noise, short ones bring back blown-out
-  highlights and long ones open the shadows. The result is tone mapped, sharpened and given
-  the pro look: a small network looks at each photo and tones it the way a professional
-  retoucher would. The viewfinder shows it live; touch and hold it to see the plain camera image.
-- **Stock-camera conversion.** For shots you still take with the built-in camera (video, or a
-  lens ColorOS keeps to itself), the app can save a copy of each one with
-  the pro look automatically.
-- **The RAW darkroom.** Develop RAW (DNG) files, or any photo, with automatic exposure, regional
-  shadows and highlights, and a film-style look.
+- **Open a photo**, or share one to the app from your gallery. Compare before and after, save a
+  full-size copy, or share it.
+- **New photos automatically.** If you like, every photo you take with your camera gets an improved
+  copy a few seconds later.
+- **The RAW darkroom.** Develop RAW (DNG) files, with sliders for the ones that need a nudge.
 
-No account, no cloud, no analytics and no Internet permission. Photos never leave the phone.
-Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party libraries.
-
-**Status: v0.9. The photo engine is unit-tested and was tuned on real handheld phone bursts and
-RAW files from other cameras. Taking, processing and saving photos, RAW bursts included, is tested
-on an Android emulator with virtual cameras. It has not been measured or tuned on a OnePlus 15
-yet.** See "Known limits".
+Originals are never changed. No account, no cloud, no analytics and no Internet permission: photos
+never leave the phone. Android 11+ (API 30); targets Android 16 (API 36). Plain Java, no third-party
+libraries.
 
 This is an independent project, not affiliated with Hasselblad or OnePlus. The pro look builds on
 [Image-Adaptive 3D Lookup Tables](https://github.com/HuiZeng/Image-Adaptive-3DLUT) (Apache License
 2.0), see `tools/look`.
 
-## The camera
+Up to version 0.9 this was a camera app with an engine of its own for RAW bursts. The phone's camera
+turned out to be the better camera, so version 1.0 is an editor only. The camera is still there at
+the tag [v0.9.1](https://github.com/bags156/raw-darkroom/tree/v0.9.1).
 
-Opening the app opens the camera. Allow camera access the first time.
+## Improving a photo
 
-- **Shutter**, or either **volume key**. The shutter's centre is orange while the pro look is
-  on; a thin arc circles it while photos are still being saved. Photos go to `DCIM/Camera` as
-  `IMG_<date>_<time>.jpg`, so they sit in your gallery's Camera album, with the camera's EXIF
-  (exposure, lens, time).
-- **Zoom buttons** (0.6, 1, 2, 3.5, 7) appear for the lenses ColorOS lets apps use. From 3.5× on the
-  app opens the telephoto itself instead of trusting the phone to switch to it; 7× is the middle of
-  the telephoto's picture; pinch for
-  anything in between. The lens test shows which lenses that is.
-- **Tap** to focus and meter on a point (held for 8 seconds). **Touch and hold** to see the
-  photo without the look.
-- **PRO LOOK** (top) turns the look on or off for the viewfinder and the photos. **FLASH**
-  cycles off, auto and on.
-- **The thumbnail** opens the last photo in your gallery. **The arrows** switch to the selfie
-  camera. **VIDEO** opens the stock camera's video mode.
-- **•••** opens settings (a long press copies a report on the last photo): strength of the look, stock-camera conversion, the darkroom and the
-  lens test.
+**Open photos** on the home screen takes one photo or many. One opens on the screen; several are
+improved and saved one after the other. The app is also in the Share and Edit menus of other apps.
 
-Controls turn with the phone, like the stock camera's, while the screen itself stays upright.
+- **Drag the divider** to compare the original with the improved photo.
+- **Strength** says how much of the change to keep.
+- **Save copy** writes `<original>_edited.jpg` to `Pictures/RawDarkroom` at full size, with capture
+  time, camera, exposure and location. **Share** saves it first if needed.
 
-### What Android does not let a camera app do
+What happens to a photo (`photo/Finisher.java`, about a second for 12 megapixels):
 
-- **Answer other apps' "take a photo" buttons.** Since Android 11 only the phone's built-in
-  camera can; that is Google's rule for every phone.
-- **Take over the double-press power shortcut or the lock-screen camera**, most likely: those
-  are ColorOS's and open the stock camera. A launcher can open Raw Darkroom instead (it answers
-  "open the camera" requests).
+1. **Noise.** Whatever is left in calm areas is measured, by brightness and size, and only that is
+   cleaned. Colour noise goes first.
+2. **Detail.** Texture gets a little stronger at the size a phone's screen shows it. Edges do not,
+   so they grow no halos, and faces get less of it.
+3. **Light, by region.** Dark areas are opened and highlights kept as areas, so the contrast inside
+   them stays. Photos are only made brighter as a whole, never darker. A dim room gets lighter; a
+   street at night, told by the camera's exposure and by how lamps stand out, stays dark. Faces lost
+   in the shade get more light.
+4. **The pro look.** A network of 270,000 numbers, trained on 5,000 photos that a professional
+   retouched, mixes a colour table for this photo (`photo/ProLook.java`, `tools/look`).
+5. **What must not change.** Blue skies keep their own colour and depth, sunsets do not get paler,
+   white stays white, skin keeps its hue, and brown does not turn to gold.
 
-## How a photo is made
+Display P3 photos keep their wide colours, and Ultra HDR photos their brighter highlights.
 
-**With RAW bursts** (the default where the phone allows them):
+## New photos automatically
 
-1. **Capture.** 6 RAW frames in good light and up to 10 in the dark, at the exposure the viewfinder
-   shows; then 2 at an eighth of it for the highlights and 2 at up to four times it (never longer
-   than an eighth of a second) for the shadows. A few of the phone's ordinary frames are taken in
-   the same instant. If the RAW frames do not come, the app stops waiting within about a second.
-2. **Merge on the sensor's own numbers.** Movement is measured to a small fraction of a pixel, and
-   the frames are combined without guessing the missing colours of each pixel first: hand shake
-   moves every colour over every spot, so the burst fills them in. Each reading counts by how much
-   light it caught, and readings that disagree with the sharpest frame by more than noise are left
-   out, so moving things leave no ghosts. How bright the darker and longer frames really
-   are is measured from the pictures, because phones do not always expose by exactly what they
-   report, and a few per cent leave pink streaks on bright white edges.
-3. **Development.** Lens shading, white balance, the maker's colour calibration for this sensor,
-   lens distortion and zoom, from what the camera reports. Placeholder values, which some phones
-   give, are recognised and replaced; how much the corners darken, and how they are tinted, is checked
-   against the phone's own picture whatever is reported. Brightness follows the phone's exposure meter, and what is grey in
-   the phone's picture is grey in ours. Which sensor pixels are red and which are blue is not taken
-   on trust either: all four possible layouts are tried against the phone's picture.
-4. **Self-check.** The result is compared with the phone's ordinary frame of the same instant, and
-   that frame with a tiny copy of the viewfinder. If the view or the colours do not match, the
-   ordinary frames below are used instead, and after two misses in a row that lens stays with them
-   until the next update.
-5. **Night cleaning.** In dim light a small neural network (about 107,000 numbers, in the app, no
-   Internet) removes what noise is left. See `tools/night`.
-6. **Finishing, colour and HDR** as below.
-
-**With ordinary frames**, where a lens has no RAW, or with RAW bursts switched off in the lens test:
-
-1. **Capture.** At the exposure the viewfinder shows: 5 frames in good light, up to 12 in dim
-   light, within about a second. Then 3 frames about six times darker. The phone's own noise
-   smoothing and sharpening are turned down, because they blur detail that merging can keep.
-2. **Merge.** The crispest frame leads. Every other frame is lined up with it, coarse to fine, in
-   tiles, and averaged in only where it agrees with the leader to within the noise, which is
-   measured from the burst itself. Whatever moved keeps the leader's version, so no ghosts.
-3. **Highlights.** Where the photo is blown out, the darker frames fill in what was really there.
-   How much darker they are is measured from the pictures rather than taken on trust.
-4. **Finishing.** In dim light, coloured specks that the phone's smoothing left in fine texture are
-   taken out first. Leftover colour blotches are cleaned (both colour axes together, so hues do not
-   shift). Fine, medium and coarse detail are each strengthened where they stand clear of the
-   noise, with less at hard edges to avoid halos. Tone mapping lifts dark areas and holds back
-   bright ones by region, but only as far as the scene needs it. In a dim room, the middle
-   comes out as bright as in a well-lit one, a lamp in view is held back, and a black corner does
-   not lighten the rest along with it. A street at night stays dark.
-5. **Colour and HDR.** The pro look: a network of 270,000 numbers, trained on 5,000 photos that a
-   professional retouched, mixes a colour table for this photo (`tools/look`). It is held back in
-   streets at night. Skies keep their blue, and skin and strong colours are not made stronger. Then an Ultra HDR gain map, so
-   real highlights glow on an HDR screen (Android 14 and later).
-
-The slow steps of the RAW path run in machine code (`app/src/main/cpp`), several times faster than
-the Java versions, which remain for phones without it and as the reference
-(`tools/native-test.sh` compares the two).
-
-This happens in the background, so you can take the next photo meanwhile; an arc circles the
-shutter until it is done. The lens test shows how long your last photo took. If anything
-goes wrong, the best single frame is saved instead.
-
-With the flash, or on a camera that cannot stream full-size frames, a photo is one frame, finished
-the same way.
-
-## Lens test
-
-Settings (•••) → **Lens test**. It lists every camera ColorOS shows the app, with each lens's
-focal length, zoom range, photo sizes, RAW support, night and HDR modes offered to apps, and
-Ultra HDR support, then sums it up in plain words. It also reports how your last photo was made:
-how long capturing took, RAW or not (and why not), frames merged, highlights recovered, noise, and timing. The switch
-**RAW bursts** turns them off and on, and gives every lens a new chance. After you have tapped each zoom button in the
-camera, it also shows which lens each one really used. **Share report** sends the whole thing as
-text.
-
-## Converting stock-camera photos
-
-1. Open settings (•••) and switch on **Convert stock camera photos**. Android asks for access to
-   your photos: choose **Allow all** (the app has to see new photos from the stock camera). It
-   then asks to let the app run in the background: allow it, or Android may hold conversions
-   back for hours.
-2. Take photos with the stock camera as usual. A few seconds after each one, a copy named
-   `<original>_NC.jpg` appears in `Pictures/RawDarkroom`, sorted next to the original in your
-   gallery. Capture time, camera details and location are copied across. Originals are never
-   changed.
-3. Settings shows your latest conversion **before and after**: drag the divider. Tap
-   **Full screen** or a recent photo for a larger view, then open it in Photos or share it.
-
-- **Strength** (settings) sets how strong the look is, for the camera and for conversions.
-  Dragging it previews the change on your latest conversion.
-- **Convert photos you already have** converts photos you pick, with or without automatic mode.
-- Only photos taken *after* you switch it on are converted, and only from the camera folder
-  (`DCIM/Camera`), JPEG or HEIF. Screenshots, downloads and Raw Darkroom's own photos are left
-  alone.
-- If photos arrive late on ColorOS, also turn on **Auto launch** and **Allow background
-  activity** for Raw Darkroom in its app settings (there is a link in settings).
-
-How it works: the job never runs on a schedule. Android wakes it when the photo library changes;
-it waits until the camera has finished writing the photo (8 seconds without changes), converts
-it, and goes back to sleep. There is no notification and no always-running service.
-
-## The camera's look
-
-Each photo is toned for what is in it (`photo/ProLook.java`): brighter in a dim room, richer in a
-garden, gentler at dusk. `tools/look/README.md` tells where that comes from and how it was checked.
-If the network's file cannot be read, the older fixed look stands in (`core/FilmLook.java`,
-`photo/NaturalLook.java`).
-
-## What happens to stock-camera photos
-
-They get the pro look too, chosen for each photo, at four fifths of its strength because the phone
-has already added contrast and colour of its own.
-
-Display P3 photos are processed in Display P3, so their wide colours are kept, and Ultra HDR
-photos keep their HDR gain map.
+Turn on **Improve new photos automatically** and allow access to all photos. Android starts the app
+for a moment whenever the photo library changes (`auto/AutoConvert.java`); there is no notification
+and nothing keeps running. A photo is left alone for 8 seconds first, because the camera may still
+be working on it. On ColorOS, also turn on Auto launch and Allow background activity for the app, or
+photos can arrive hours late.
 
 ## The RAW darkroom
 
-Open it from settings (•••), or share photos to **Raw Darkroom editor** from your gallery.
+For DNG files, such as those from the camera's Master mode. Open it at the bottom of the home
+screen, or share a DNG to Raw Darkroom. It does the work for you:
 
-The darkroom does the work for you:
-
-1. **Give it photos.** Tap **Open**, or pick photos in your gallery and **Share** them to Raw
-   Darkroom editor. DNG, JPEG, HEIF, PNG and WebP all work.
+1. **Give it photos.** Tap **Open**. DNG, JPEG, HEIF, PNG and WebP all work.
 2. **It develops each one automatically.** It measures the photo, then sets exposure, regional
    shadow and highlight balance, contrast and white balance, and applies the look.
 3. **It saves them.** With "Save automatically" ticked (the default), full-resolution JPEGs
@@ -218,41 +102,20 @@ latest release and open it on the phone. Allow installation from that source if 
 
 Every build is signed with the public key in `signing/`, so a new build installs over the old one.
 
-To publish a new release, change `version.txt` (for example to `0.2.0`) and push to `main`.
+To publish a new release, change `version.txt` (for example to `1.0.1`) and push to `main`.
 
 ## Known limits
 
-The camera:
-
-- **RAW bursts are only partly tested on a OnePlus 15.** They work on the main lens. The other lenses,
-  and how long developing takes there, are not known yet. The lens test says what happened, and each
-  photo carries the same report in its "user comment" field.
-- **7× is not the stock camera's 7×.** That one reads the middle of the telephoto's sensor at full
-  50 MP resolution; this app gets the ordinary 12.5 MP picture and crops it, so 7× starts from about
-  3 MP and wins some detail back from the burst. The lens test shows whether the full resolution is
-  offered to apps.
-- **Tuned on other cameras' bursts so far.** Strength of detail, noise cleaning and tone may need
-  adjusting for the OnePlus 15. The numbers are in `photo/Style.java`; the "Last photo" part of
-  the lens test report says what the engine measured.
-- **Hold still for the burst**, up to about two seconds in the dark. Movement is handled, but moving
-  things are made from fewer frames, so they are noisier.
-- **No portrait blur, and no tripod mode** with exposures of several seconds.
-- **No video yet**: VIDEO hands off to the stock camera (convert those shots if you like).
-- **No location in photos yet** (the app has no location permission).
-- **About 12.5 MP photos**, the lenses' normal binned size. The lens test shows whether a full
-  50 MP mode is available to apps.
-
-The pro look:
-
-- **It learned from other cameras.** The 5,000 photos it was taught on came from SLR cameras, few of
-  them in lamp light or at night.
-- **On stock-camera photos it changes tone and colour only.** Detail stays as the camera made it.
-- **Not yet run on a phone.** Things to watch on first use: whether ColorOS delays the background
-  job, whether HDR photos still show their brighter highlights, and whether location data
-  carries over.
+- **Good photos change little**, by intention. The largest gains are in rooms, shade and backlight.
+- **It cannot bring back what the camera threw away**: detail that was smoothed over, blown-out
+  highlights, motion blur.
+- **Tuned on few photos**: a dozen from a OnePlus 13 and a OnePlus 15 and ten from a Pixel. The
+  5,000 photos behind the pro look came from SLR cameras, few of them in lamp light or at night.
+- **Faces are found when they look at the camera.** Others are treated like the rest of the photo.
 - A photo the camera rewrites more than 8 seconds after taking it (very long night shots) may be
-  converted from the earlier version.
-- 50 MP photos need a few hundred MB of memory for a moment while they convert.
+  improved from the earlier version.
+- HDR photos in HEIC keep their brighter highlights only where Android can read them.
+- 50 MP photos need a few hundred MB of memory for a moment.
 
 The RAW darkroom:
 
@@ -274,34 +137,25 @@ The RAW darkroom:
 
 ## Code map
 
-- `core/Params.java`: one edit's slider values.
-- `core/Pipeline.java`: the colour and tone maths. Pure Java, thread-safe, unit-tested.
-- `core/LocalMap.java`: the blurred brightness map behind regional shadows and highlights.
-- `core/AutoTune.java`: the on-device analysis that proposes slider values.
-- `core/NaturalColour.java`: the colour arithmetic, and the older fixed look for photos. Pure Java, unit-tested.
-- `core/FilmLook.java`: the camera's colour look. Pure Java, unit-tested.
-- `core/Lut3D.java`: the 3D lookup table with tetrahedral interpolation.
-- `auto/AutoConvert.java`: the background job (JobScheduler, triggered by new photos).
-- `auto/Scanner.java`: finds new camera photos and converts the ones not handled yet.
-- `auto/Converter.java`: decode, apply the table across the cores, save the copy.
-- `camera/CameraActivity.java`: the camera screen.
-- `camera/CameraController.java`: Camera2: preview, zoom, focus, flash, burst capture.
-- `camera/Burst.java`: a photo's frames, held outside the Java heap.
-- `camera/RawBurst.java`, `RawSetup.java`, `RawPolicy.java`: RAW frames, what the camera says about
-  them, and which lenses they work on.
-- `photo/`: the photo engine, pure Java, unit-tested. `RawFlow` and `RawMerger` make one clean
-  photo from RAW frames, `Aligner` and `BurstMerger` from ordinary ones, `NightCleaner` runs the
-  night network, `FilterPattern` finds red and blue on the sensor, `Glimpse` is the viewfinder's
-  tiny copy, `SameScene` is the self-check, `Finisher` does noise, detail, tone and colour, `Style`
-  has the dials.
-- `app/src/main/cpp/`: the RAW merge and the night network in C++.
-- `tools/night/`: how the night network was trained, to do it again or improve it.
-- `tools/camera-test.sh`: takes photos on an emulator (run by the Camera test workflow).
-- `camera/PreviewRenderer.java`: the live viewfinder, with the look applied on the GPU.
-- `camera/CaptureSaver.java`: runs the engine, saves to DCIM/Camera with metadata and HDR map.
-- `camera/LensCatalog.java`, `camera/LensTestActivity.java`: lenses, zoom stops, the lens test.
-- `HomeActivity.java`, `CompareActivity.java`, `ui/`: settings and the before/after screens.
-- `Media.java`: decoding and saving through MediaStore, metadata copying.
-- `MainActivity.java`: the darkroom editor (picker, share target, preview, sliders, export).
+```
+app/src/main/java/io/github/bags156/rawdarkroom/
+  HomeActivity.java      open photos, automatic conversion, strength, recent photos
+  EditActivity.java      one photo: before and after, strength, save, share
+  CompareActivity.java   an earlier result, full screen
+  MainActivity.java      the RAW darkroom
+  Media.java             reading and saving photos, with their colour space, HDR and details
+  auto/                  Converter (improves and saves), Shot (night? faces?), and the
+                         background job that watches for new photos
+  photo/                 the engine: Finisher, ProLook, and what they need. Pure Java.
+  core/                  colour tables, Oklab, and the RAW darkroom's processing. Pure Java.
+  ui/                    the before-and-after view and the app's look
+tools/look/              where the pro look comes from
+tools/app-test.sh        uses the app on an emulator and checks what it saves
+```
 
-Run the tests with `./gradlew testDebugUnitTest`.
+## Tests
+
+`./gradlew testDebugUnitTest` checks the engine on made-up photos: greys stay grey and in order,
+skies do not fade, night stays dark, faces in the shade get light. `connectedDebugAndroidTest` checks
+on a device that wide colours, HDR and capture details survive. The **App test** workflow does both
+and then uses the app on an emulator.

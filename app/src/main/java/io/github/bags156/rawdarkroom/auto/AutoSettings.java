@@ -4,12 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 
-import io.github.bags156.rawdarkroom.core.NaturalColour;
-
 import java.util.ArrayList;
 import java.util.List;
 
-/** Settings and history for Natural Colour, shared by the screens and the background job. */
+/** Settings and history, shared by the screens and the background job. */
 public final class AutoSettings {
 
     public static final String FILE = "natural_colour";
@@ -43,7 +41,7 @@ public final class AutoSettings {
     }
 
     public static float strength(Context context) {
-        return prefs(context).getFloat(KEY_STRENGTH, NaturalColour.DEFAULT_STRENGTH);
+        return prefs(context).getFloat(KEY_STRENGTH, 1f);
     }
 
     public static void setStrength(Context context, float strength) {
@@ -117,7 +115,7 @@ public final class AutoSettings {
     public static final class Entry {
         /** The original photo. */
         public final Uri source;
-        /** The Natural Colour copy. */
+        /** The improved copy. */
         public final Uri output;
         public final long time;
         public final String name;

@@ -14,7 +14,6 @@ fun versionCodeOf(version: String): Int {
 android {
     namespace = "io.github.bags156.rawdarkroom"
     compileSdk = 36
-    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "io.github.bags156.rawdarkroom"
@@ -22,24 +21,7 @@ android {
         targetSdk = 36
         versionCode = versionCodeOf(appVersion)
         versionName = appVersion
-
-        // The slow steps of the photo engine in machine code. Phones without a build of their
-        // own (32-bit ones) use the Java versions of the same steps.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
-        }
-        externalNativeBuild {
-            cmake {
-                arguments += "-DANDROID_STL=c++_static"
-            }
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The signing key is deliberately public and committed (see signing/README.md), so every
@@ -78,4 +60,6 @@ android {
 dependencies {
     // No runtime dependencies. Tests only.
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

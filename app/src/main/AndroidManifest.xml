@@ -4,18 +4,14 @@
     <!--
         No Internet permission: photos never leave the phone.
 
-        The camera saves its own photos without any storage permission. Photo access is only
-        needed to convert photos from the stock camera automatically.
+        Photos that are opened or shared need no permission. Photo access is only needed to
+        improve new photos automatically.
     -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature
-        android:name="android.hardware.camera.any"
-        android:required="false" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- Keeps the photo's location in the converted copy. -->
+    <!-- Keeps the photo's location in the improved copy. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <!-- Re-arms automatic conversion after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -29,56 +25,53 @@
         android:largeHeap="true"
         android:theme="@style/AppTheme">
 
-        <!-- The camera opens when the app does. -->
         <activity
-            android:name=".camera.CameraActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|navigation|keyboard"
+            android:name=".HomeActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="true"
-            android:launchMode="singleTask"
-            android:screenOrientation="portrait"
-            android:theme="@style/CameraTheme">
+            android:launchMode="singleTop" />
+
+        <!-- Up to version 0.9 the app was a camera that opened here. Icons on home screens point
+             to this name, so it stays, or they would disappear. -->
+        <activity-alias
+            android:name=".camera.CameraActivity"
+            android:exported="true"
+            android:targetActivity=".HomeActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Launchers and shortcuts that ask for "the camera" can pick this one. -->
-            <intent-filter>
-                <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+        </activity-alias>
 
-        <!-- Natural Colour settings, conversions of stock-camera photos, links to the rest. -->
+        <!-- Improves a photo. Also appears in the Share and Edit menus of other apps. -->
         <activity
-            android:name=".HomeActivity"
+            android:name=".EditActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-
-        <activity
-            android:name=".camera.LensTestActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false" />
-
-        <activity
-            android:name=".CompareActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false" />
-
-        <!-- The RAW darkroom editor. Also appears in other apps' Share menus for photos. -->
-        <activity
-            android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="true"
-            android:label="Raw Darkroom editor"
-            android:launchMode="singleTop">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CompareActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="false" />
+
+        <!-- The RAW darkroom, for DNG files. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTop" />
 
         <service
             android:name=".auto.AutoConvert"

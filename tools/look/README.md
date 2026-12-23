@@ -14,8 +14,9 @@ What was changed:
 - The network is written anew in plain Java. A test compares it with the original.
 - The numbers are stored as half precision (`photo/pro.bin`), with small wrinkles between
   neighbouring table entries smoothed out.
-- Around it, `ProLook.table` keeps white white, keeps the hue of reds, oranges and skin, holds the
-  darkest tones up a little, and turns beige towards amber in lamp light, which FiveK has little of.
+- Around it, `ProLook.table` keeps white white, holds the darkest tones up a little, keeps the hue of
+  reds and oranges and all of skin's, lets colours grow only with the light, and keeps the blue of
+  skies, which the professional made paler.
 - `Finisher` uses less of the look for streets at night, and limits how much it may brighten.
 
 ```
@@ -28,15 +29,16 @@ python3 tools/look/pack.py Image-Adaptive-3DLUT/pretrained_models/sRGB \
 
 ## How well it does
 
-Four rooms, photographed with the phone's own camera and used as scenes for a simulated RAW burst,
-judged by four published networks that rate photos. Gains over the phone's own photo, in standard
-deviations of good photos:
+The whole editor, look and light together, on 21 finished phone photos: rooms, streets, gardens, a
+portrait of two, ten landscapes in full size. Rated before and after by four published networks that
+judge photos (MUSIQ and TOPIQ, each trained on AVA and on KonIQ), as the mean gain in standard
+deviations of ordinary photos:
 
-| Judge | v0.8.4 | with the pro look | rooms better than the phone's |
-|---|---|---|---|
-| MUSIQ (AVA) | +0.38 | +0.41 | 4 of 4 |
-| TOPIQ (AVA) | +0.38 | +0.43 | 4 of 4 |
-| MUSIQ (KonIQ) | +0.14 | +0.10 | 3 of 4 |
-| TOPIQ (KonIQ) | +0.22 | +0.33 | 4 of 4 |
+| Photos | Gain | Better than the original |
+|---|---|---|
+| OnePlus 13 and 15, 11 photos | +0.20 | 11 of 11 |
+| Pixel, 10 photos | +0.18 | 10 of 10 |
 
-These judges were only used to check. Tuning a look to please them gives dark, harsh pictures.
+Photos that were good already gained least (+0.01 to +0.10), rooms and backlit scenes most (up to
++0.51). The same photos were used while tuning, so expect a little less on others. The judges were
+only used to check: tuning a look to please them gives dark, harsh pictures.

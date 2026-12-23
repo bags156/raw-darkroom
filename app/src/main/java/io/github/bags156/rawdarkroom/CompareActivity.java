@@ -26,7 +26,7 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** One photo full screen: the original and its Natural Colour copy, with a draggable divider. */
+/** One photo full screen: the original and its improved copy, with a draggable divider. */
 public class CompareActivity extends Activity {
 
     public static final String EXTRA_SOURCE = "source";
@@ -46,6 +46,8 @@ public class CompareActivity extends Activity {
     @SuppressWarnings("deprecation") // The typed getParcelableExtra overload needs API 33.
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // New Android versions always draw behind the bars; do the same on older ones.
+        getWindow().setDecorFitsSystemWindows(false);
         Intent intent = getIntent();
         final Uri source = intent.getParcelableExtra(EXTRA_SOURCE);
         output = intent.getParcelableExtra(EXTRA_OUTPUT);
