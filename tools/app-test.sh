@@ -237,6 +237,47 @@ else
   tap "Close"
 fi
 
+# Every other kind of picture that turns up on a phone. Files: tools/make-odd-photos.py.
+adb shell mkdir -p /sdcard/Pictures/Odd
+adb push odd-photos/. /sdcard/Pictures/Odd/ > /dev/null
+scan
+sleep 4
+for path in odd-photos/*; do
+  file=$(basename "$path")
+  key=$(echo "${file%.*}" | tr -cd 'A-Za-z0-9')
+  before=$(count)
+  id=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name \
+    | tr -d '\r' | grep -F "_display_name=$file" | sed -nE 's/.*_id=([0-9]+).*/\1/p' | tail -1)
+  if [ -z "$id" ]; then
+    # Android itself does not list what is no picture.
+    [ "$key" = broken ] && echo "$file: not in the library" || fail "$file is not in the library"
+    continue
+  fi
+  adb shell am start -W -a android.intent.action.SEND -t "image/*" \
+    --eu android.intent.extra.STREAM "content://media/external/images/media/$id" \
+    --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
+  if [ "$key" = broken ]; then
+    sleep 4
+    screen odd-broken
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    adb shell cat /sdcard/ui.xml | grep -q "Could not open this photo" || fail "$file: no word that it cannot be opened"
+  elif wait_for "Save" && tap "Save" && wait_more "$before"; then
+    wait_for "Share"
+    sleep 1
+    [ "$key" = panorama ] || [ "$key" = tiny ] || [ "$key" = clear ] || [ "$key" = cut ] && screen "odd-$key"
+    saved=$(adb shell "ls -t $SAVED | head -1" | tr -d '\r')
+    echo "$file: $saved"
+    adb pull "$SAVED/$saved" "$OUT/odd-$key-after.jpg" > /dev/null || fail "$file: no copy"
+  else
+    fail "$file was not edited"; screen "failed-$key"
+  fi
+  tap "Close"
+done
+adb shell am force-stop "$PKG"
+adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
+sleep 6
+screen home-odd
+
 # New photos from the camera, by themselves.
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null

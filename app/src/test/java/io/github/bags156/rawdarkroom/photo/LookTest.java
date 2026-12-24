@@ -115,4 +115,33 @@ public class LookTest {
         }
         assertEquals("black stays black", 0f, natural.tone[0], 1.5f);
     }
+
+    @Test
+    public void naturalLooksKeepTheWhites() {
+        float[] goal = new float[Look.SIZE];
+        java.util.Arrays.fill(goal, 0, Look.SHARES.length, 10f);
+        float[] wall = {5f, 10f, 20f, 32f, 50f, 79f, 83f, 86f, 92f};
+        Look bright = new Look("bright", 0, goal, wall, new float[Look.SIZE], true);
+        assertTrue(tone(bright, 50) > 55f);
+        assertTrue("a white wall burns out: " + tone(bright, 84), tone(bright, 84) < 94f);
+
+        java.util.Arrays.fill(goal, 0, Look.SHARES.length, -10f);
+        float[] snow = {20f, 32f, 50f, 76f, 93f, 95f, 96f, 96f, 97f};
+        Look rich = new Look("rich", 0, goal, snow, new float[Look.SIZE], true);
+        assertTrue(tone(rich, 50) < 45f);
+        assertTrue("snow turns grey: " + tone(rich, 95), tone(rich, 95) > 92f);
+    }
+
+    @Test
+    public void aBlackPictureStaysBlack() {
+        float[] goal = new float[Look.SIZE];
+        java.util.Arrays.fill(goal, 0, Look.SHARES.length, 8f);
+        float[] stage = {0f, 0f, 0f, 0f, 1f, 1f, 2f, 18f, 36f};
+        Look look = new Look("bright", 0, goal, stage, new float[Look.SIZE], true);
+        assertEquals(2f, tone(look, 2), 1.5f);
+    }
+
+    private static float tone(Look look, int lightness) {
+        return look.tone[(int) (lightness * Look.FINE)];
+    }
 }

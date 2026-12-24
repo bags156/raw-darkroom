@@ -27,6 +27,9 @@ final class Library {
     /** What natural looks add in depth, and how much more if they change little otherwise. */
     private static final double DEPTH = 0.12;
     private static final double MORE_DEPTH = 0.5;
+    /** How red a wall may look next to how yellow it is. Beyond that it is pink. */
+    private static final double PINK = 1;
+    private static final double PINK_IN_WARM = 0.2;
     /** So many looks at the start are natural ones. */
     private static final int NATURAL_FIRST = 3;
     /** Kinds of scene that have a say. */
@@ -143,9 +146,10 @@ final class Library {
      *
      * @param mark  the photo's fingerprint
      * @param areas shares of the areas at each place
-     * @param lab   the photo in small, after what every photo gets
+     * @param first the photo in small as it was
+     * @param lab   the same after what every photo gets
      */
-    Match match(float[] mark, float[][] areas, float[][] lab) {
+    Match match(float[] mark, float[][] areas, float[][] first, float[][] lab) {
         float[] content = new float[ROW];
         content[0] = 1f;
         for (int i = 0; i < CONTENT; i++) {
@@ -226,7 +230,8 @@ final class Library {
             }
             common[k] = (float) (chosen[k] * Math.pow((chosen[k] + 0.01) / (overall[k] + 0.01), 0.7));
             m.natural[k] = NATURAL.contains(names[k]) && !(grey && WARMING.equals(names[k]));
-            m.looks[k] = look(k, goal[k], light, own, m.natural[k], lab, people, outside);
+            m.looks[k] = look(k, goal[k], light, own, m.natural[k], first, lab, people,
+                    outside);
         }
         m.mono = new Look(names[looks], looks);
 
@@ -252,7 +257,7 @@ final class Library {
             m.score[k] = 0.5f * common[k] + judged[k] - dull(m.looks[k], lab, people, outside);
             m.effect[k] = effect(m.looks[k], lab);
             if (m.natural[k]) {
-                m.score[k] -= (float) (SEEN * Math.max(0, VISIBLE - change(m.looks[k], lab)));
+                m.score[k] -= (float) (SEEN * Math.max(0, VISIBLE - change(m.looks[k], first, lab)));
             }
         }
         return m;
@@ -331,13 +336,13 @@ final class Library {
      * that does the photo no harm.
      */
     private Look look(int k, float[] goal, float[] light, float[] own, boolean natural,
-            float[][] lab, float people, float outside) {
+            float[][] first, float[][] lab, float people, float outside) {
         Look l = new Look(names[k], k, goal, light, own, natural);
         if (!natural) {
             return l;
         }
         float harm = dull(l, lab, people, outside) + 0.2f;
-        for (float more = 1.2f; more < 2.1f && change(l, lab) < VISIBLE; more += 0.2f) {
+        for (float more = 1.2f; more < 2.1f && change(l, first, lab) < VISIBLE; more += 0.2f) {
             float[] g = goal.clone();
             for (int i = 0; i < g.length; i++) {
                 g[i] *= more;
@@ -348,8 +353,32 @@ final class Library {
             }
             l = stronger;
         }
-        l.depth = (float) (DEPTH + MORE_DEPTH * Math.max(0, 1 - change(l, lab) / VISIBLE));
+        l.depth = (float) (DEPTH + MORE_DEPTH * Math.max(0, 1 - change(l, first, lab) / VISIBLE));
+        l.lessRed(pink(l, lab) * (float) (1 - Math.min(1, outside / 0.5)));
         return l;
+    }
+
+    /** How much too red a look makes what is grey or white. Lamplight on walls is meant to be beige. */
+    private static float pink(Look look, float[][] lab) {
+        double grey = 0;
+        double a = 0;
+        double b = 0;
+        int n = lab[0].length;
+        for (int i = 0; i < n; i++) {
+            float x = Math.max(0f, Math.min(100f, lab[0][i]));
+            float y = look.tone[(int) (x * Look.FINE)];
+            float gain = look.colour[(int) Look.hue(lab[1][i], lab[2][i])];
+            double w = Math.max(0, 1 - Math.hypot(lab[1][i], lab[2][i]) / 28)
+                    * Math.max(0, Math.min(1, (y - 30) / 25));
+            grey += w;
+            a += w * (lab[1][i] * gain + look.red[(int) (y * Look.FINE)]);
+            b += w * (lab[2][i] * gain + look.yellow[(int) (y * Look.FINE)]);
+        }
+        if (grey / n < 0.02) {
+            return 0f;
+        }
+        double much = a / grey - PINK - PINK_IN_WARM * Math.max(0, b / grey);
+        return (float) (Math.max(0, Math.min(4, much)) * Math.min(1, grey / n / 0.2));
     }
 
     private static float share(float[] area) {
@@ -360,19 +389,28 @@ final class Library {
         return sum;
     }
 
-    /** How much a look changes a photo, in steps of lightness and colour. */
-    private static double change(Look look, float[][] lab) {
-        double sum = 0;
+    /**
+     * How much a look shows, in steps of lightness and colour. It has to show against the photo as it
+     * was, and also against what every photo gets, or it would only take that back.
+     */
+    private static double change(Look look, float[][] first, float[][] lab) {
+        double whole = 0;
+        double own = 0;
         int n = lab[0].length;
         for (int i = 0; i < n; i++) {
             float x = Math.max(0f, Math.min(100f, lab[0][i]));
             float y = look.tone[(int) (x * Look.FINE)];
-            float gain = look.colour[(int) Look.hue(lab[1][i], lab[2][i])] - 1f;
+            float gain = look.colour[(int) Look.hue(lab[1][i], lab[2][i])];
             float a = lab[1][i] * gain + look.red[(int) (y * Look.FINE)];
             float b = lab[2][i] * gain + look.yellow[(int) (y * Look.FINE)];
-            sum += Math.sqrt((y - x) * (y - x) + a * a + b * b);
+            whole += far(y - first[0][i], a - first[1][i], b - first[2][i]);
+            own += far(y - x, a - lab[1][i], b - lab[2][i]);
         }
-        return sum / n;
+        return Math.min(whole, own) / n;
+    }
+
+    private static double far(float l, float a, float b) {
+        return Math.sqrt(l * l + a * a + b * b);
     }
 
     private static float[] effect(Look look, float[][] lab) {

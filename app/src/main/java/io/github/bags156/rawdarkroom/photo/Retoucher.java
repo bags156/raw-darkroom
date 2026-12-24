@@ -200,6 +200,7 @@ public final class Retoucher {
             small[k] = Grid.shrink(seen[k], side, side, s, s);
         }
         float[][] lab = Space.lab(small);
+        final float[][] first = lab;
         // As in the training, where faint edges did not count.
         float[][] rough = fit(sight, small, s, s, 4, 2e-3, 1e-6, rows);
         float[] stats = Taste.describe(lab, rough, skin(lab, rough));
@@ -242,7 +243,7 @@ public final class Retoucher {
             lab = repaired(plan, px, rows);
         }
         plan.library = library;
-        plan.match = library.match(sight.mark, rough, lab);
+        plan.match = library.match(sight.mark, rough, first, lab);
         return plan;
     }
 

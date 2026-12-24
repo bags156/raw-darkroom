@@ -12,6 +12,8 @@ public final class Look {
     /** Families of colours, by their hue in degrees: red, orange, yellow, green, blue, purple. */
     static final float[] HUES = {25, 60, 100, 145, 245, 320};
     private static final int BLUE = 4;
+    /** The place of the middle in {@link #SHARES}. */
+    private static final int MIDDLE = 4;
     /** Tone, tint (two numbers for each of three zones), and colourfulness and hue of the families. */
     static final int SIZE = 27;
     static final int TINT = 9;
@@ -28,6 +30,11 @@ public final class Look {
     private static final float[] DARKEST = {2.5f, 6f, 11f, 18f, 27f};
     /** What an evening photo is lifted towards at the same shares, a part of the way. */
     private static final float[] EVENING = {0f, 5f, 13f, 22f, 33f};
+    /** How light the lightest parts may get from the middle up. White walls keep their texture. */
+    private static final float[] LIGHTEST = {78f, 87f, 91.5f, 95.5f, 98f};
+    /** A white background may only get this much darker, as a part of what it is from {@link #WHITE}. */
+    private static final float WHITER = 0.45f;
+    private static final float WHITE = 98f;
     /** Steps of lightness and of hue in the tables. */
     static final float FINE = 8f;
     static final int TURN = 360;
@@ -112,7 +119,14 @@ public final class Look {
                     steps[p] = Math.max(steps[p], clamp(0.6f * (EVENING[p] - light[p]), least, 8f));
                 }
             }
+            int up = p - (SHARES.length - LIGHTEST.length);
+            if (natural && up >= 0) {
+                steps[p] = Math.min(steps[p], Math.max(0f, LIGHTEST[up] - light[p]));
+                steps[p] = Math.max(steps[p], Math.min(0f, WHITER * (light[p] - WHITE)));
+            }
         }
+        // In a picture that is nearly all black, more light would only show blotches.
+        float black = clamp(light[MIDDLE] / 8f, 0f, 1f);
         float[] y = new float[101];
         float most = Float.NEGATIVE_INFINITY;
         for (int x = 0; x <= 100; x++) {
@@ -129,7 +143,7 @@ public final class Look {
                 change *= 0.55 + 0.45 * x / 12;
             }
             if (natural && x < 9 && change > 0) {
-                change *= 0.25 + 0.75 * x / 9; // Black stays black.
+                change *= black * (0.25 + 0.75 * x / 9); // Black stays black.
             }
             if (x < 10 && change < 0) {
                 change *= x / 10.0;
@@ -142,6 +156,14 @@ public final class Look {
             float p = Math.min(100f, i / FINE);
             int k = Math.min(99, (int) p);
             tone[i] = y[k] + (y[k + 1] - y[k]) * (p - k);
+        }
+    }
+
+    /** Takes a tint towards red out of what is neither black nor white. */
+    void lessRed(float steps) {
+        for (int i = 0; i < red.length; i++) {
+            float n = i / FINE;
+            red[i] -= steps * clamp(n / 20f, 0f, 1f) * clamp((101f - n) / 10f, 0f, 1f);
         }
     }
 

@@ -5,13 +5,14 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Environment;
-import android.os.ParcelFileDescriptor;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -99,6 +100,9 @@ public final class Media {
             dng[0] = DNG.equals(info.getMimeType());
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             decoder.setMutableRequired(true);
+            // A photo that was cut short, by a broken download say, shows as far as it goes.
+            decoder.setOnPartialImageListener(
+                    e -> e.getError() != ImageDecoder.DecodeException.SOURCE_EXCEPTION);
             ColorSpace own = info.getColorSpace();
             decoder.setTargetColorSpace(own != null && own.equals(p3) ? p3 : srgb);
             Size size = info.getSize();
@@ -117,6 +121,16 @@ public final class Media {
                 throw new IOException("unsupported pixel format");
             }
             bmp = converted;
+        }
+        if (bmp.hasAlpha()) {
+            // A JPEG cannot be transparent. White is what people expect behind a logo or a drawing.
+            Bitmap paper = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(),
+                    Bitmap.Config.ARGB_8888, false, bmp.getColorSpace());
+            Canvas canvas = new Canvas(paper);
+            canvas.drawColor(Color.WHITE);
+            canvas.drawBitmap(bmp, 0f, 0f, null);
+            bmp.recycle();
+            bmp = paper;
         }
         return dng[0] || isRaw(resolver, uri, "") ? upright(resolver, uri, bmp) : bmp;
     }
