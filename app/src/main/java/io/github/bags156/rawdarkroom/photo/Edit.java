@@ -20,7 +20,10 @@ final class Edit {
     static final int TINT = 27;
     static final int COLOUR = 33;
     /** Person's place among the areas. */
+    static final int SKY = 0;
     static final int PERSON = 1;
+    static final int PLANTS = 2;
+    static final int WATER = 3;
 
     /** What the network calls 1, in steps of lightness, shares or radians. */
     private static final float[] UNIT = new float[SIZE];

@@ -67,13 +67,6 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:exported="false" />
 
-        <!-- The RAW darkroom, for DNG files. -->
-        <activity
-            android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false"
-            android:launchMode="singleTop" />
-
         <service
             android:name=".auto.AutoConvert"
             android:exported="false"

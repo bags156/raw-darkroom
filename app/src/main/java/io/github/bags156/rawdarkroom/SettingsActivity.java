@@ -24,7 +24,7 @@ import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Scanner;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
-/** Editing new photos by itself, the RAW darkroom, and what this app is. */
+/** Editing new photos by itself, and what this app is. */
 public class SettingsActivity extends Activity
         implements SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -95,15 +95,12 @@ public class SettingsActivity extends Activity
         list.addView(hint, Ui.matchWidth(this, 8));
 
         list.addView(Ui.divider(this));
-        list.addView(link("Develop RAW photos", "For DNG files, with sliders",
-                v -> startActivity(new Intent(this, MainActivity.class))), Ui.matchWidth());
-
-        list.addView(Ui.divider(this));
         list.addView(Ui.text(this, "How it works", 17, Ui.TEXT, true));
         list.addView(Ui.text(this, "The looks come from 25,000 photos by photographers. For each "
                 + "photo you open, the app finds the ones most like it and works out how to give "
                 + "yours the same look. It also remembers which looks you save, and moves those "
-                + "up.\n\nSearching works the same way: the app looks at each photo once and "
+                + "up.\n\nRAW photos (DNG) open like any other.\n\n"
+                + "Searching works the same way: the app looks at each photo once and "
                 + "remembers what is in it, where it was taken and when.\n\n"
                 + "Everything happens on this phone. Copies go to your gallery, in "
                 + Media.OUTPUT_FOLDER + ". Your originals are never changed.",
@@ -119,17 +116,6 @@ public class SettingsActivity extends Activity
             return insets;
         });
         setContentView(root);
-    }
-
-    private View link(String title, String text, View.OnClickListener action) {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.addView(Ui.text(this, title, 17, Ui.TEXT, true));
-        l.addView(Ui.text(this, text, 14, Ui.TEXT_2, false), Ui.matchWidth(this, 3));
-        l.setClickable(true);
-        l.setFocusable(true);
-        l.setOnClickListener(action);
-        return l;
     }
 
     private String version() {

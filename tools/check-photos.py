@@ -50,6 +50,21 @@ for name in ("portrait", "shade", "coffee", "cat"):
         fail(f"{name}: does not look like the original")
     if change < 4:
         fail(f"{name}: nothing was done")
+# The RAW file: turned upright, developed and saved.
+if os.path.exists(f"{folder}/rocket-after.jpg"):
+    from skimage import data
+
+    raw, im = load(f"{folder}/rocket-after.jpg")
+    x = np.asarray(Image.fromarray(data.rocket()).resize((300, 200)).convert("L")).astype(float)
+    y = np.asarray(im.resize((300, 200)).convert("L")).astype(float)
+    same = np.corrcoef(x.ravel(), y.ravel())[0, 1]
+    print(f"rocket: {im.size}, middle {np.median(x):.0f} -> {np.median(y):.0f}, likeness {same:.3f}")
+    if im.size != (4000, 2668) or same < 0.8:
+        fail("rocket: the RAW photo came out wrong")
+    if np.median(y) < 0.7 * np.median(x):
+        fail("rocket: the RAW photo stayed dark")
+else:
+    fail("rocket: no copy of the RAW photo")
 for path in sorted(glob.glob(folder + "/*.jpg") + glob.glob(folder + "/*.png")):
     im = Image.open(path)
     im = ImageOps.exif_transpose(im).convert("RGB")

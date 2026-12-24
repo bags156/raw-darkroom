@@ -14,6 +14,7 @@ import io.github.bags156.rawdarkroom.photo.Picture;
 import io.github.bags156.rawdarkroom.photo.Retoucher;
 import io.github.bags156.rawdarkroom.photo.Rows;
 import io.github.bags156.rawdarkroom.photo.Space;
+import io.github.bags156.rawdarkroom.photo.Tune;
 
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
@@ -48,13 +49,15 @@ public final class Converter {
      * @param dateTaken capture time in milliseconds, or 0 if unknown
      * @param plan      what was found out about this photo, and {@code look} one of its looks
      * @param strength  0 for a plain copy, 1 for all of the look
+     * @param tune      what the hand adds
      */
     public static Uri convert(ContentResolver resolver, Uri source, String name, long dateTaken,
-            Retoucher.Plan plan, Look look, float strength) throws IOException, InterruptedException {
+            Retoucher.Plan plan, Look look, float strength, Tune tune)
+            throws IOException, InterruptedException {
         Bitmap bmp = Media.decode(resolver, source, 0);
         try {
-            if (strength > 0f) {
-                render(plan, look, strength, bmp, bmp);
+            if (strength > 0f || !tune.isNone()) {
+                render(plan, look, strength, tune, bmp, bmp);
             }
             return save(resolver, bmp, source, name, dateTaken);
         } finally {
@@ -68,8 +71,8 @@ public final class Converter {
         ContentResolver resolver = context.getContentResolver();
         Bitmap bmp = Media.decode(resolver, source, 0);
         try {
-            Retoucher.Plan plan = study(bmp);
-            render(plan, plan.looks(AutoSettings.liked(context)).get(0), 1f, bmp, bmp);
+            Retoucher.Plan plan = study(bmp, Media.isRaw(resolver, source, name));
+            render(plan, plan.looks(AutoSettings.liked(context)).get(0), 1f, Tune.NONE, bmp, bmp);
             return save(resolver, bmp, source, name, dateTaken);
         } finally {
             bmp.recycle();
@@ -90,13 +93,17 @@ public final class Converter {
         }
     }
 
-    /** Looks at an upright photo and finds the looks for it. Not for a bitmap on the screen. */
-    public static Retoucher.Plan study(Bitmap photo) throws IOException, InterruptedException {
+    /**
+     * Looks at an upright photo and finds the looks for it. Not for a bitmap on the screen.
+     *
+     * @param raw whether it comes from a RAW file
+     */
+    public static Retoucher.Plan study(Bitmap photo, boolean raw) throws IOException, InterruptedException {
         long start = SystemClock.elapsedRealtime();
         Retoucher retoucher = Retoucher.get();
         long ready = SystemClock.elapsedRealtime();
         try (Numbers in = new Numbers(photo)) {
-            Retoucher.Plan plan = retoucher.study(in, in.space(), ROWS);
+            Retoucher.Plan plan = retoucher.study(in, in.space(), ROWS, raw);
             Log.i(TAG, "studied " + photo.getWidth() + "x" + photo.getHeight() + " in "
                     + (SystemClock.elapsedRealtime() - ready) + " ms, after " + (ready - start)
                     + " ms to get ready: " + plan);
@@ -108,13 +115,13 @@ public final class Converter {
      * Edits a photo into another bitmap of the same size and colour space, or into itself. Neither
      * may be on the screen.
      */
-    public static void render(Retoucher.Plan plan, Look look, float strength, Bitmap photo,
+    public static void render(Retoucher.Plan plan, Look look, float strength, Tune tune, Bitmap photo,
             Bitmap into) throws InterruptedException {
         long start = SystemClock.elapsedRealtime();
         try (Numbers in = new Numbers(photo); Numbers out = into == photo ? in : new Numbers(into)) {
-            Retoucher.apply(plan, look, strength, in, in.space(), ROWS, out);
+            Retoucher.apply(plan, look, strength, tune, in, in.space(), ROWS, out);
         }
-        Log.i(TAG, look.name + " on " + photo.getWidth() + "x" + photo.getHeight() + " in "
+        Log.i(TAG, look.name + tune + " on " + photo.getWidth() + "x" + photo.getHeight() + " in "
                 + (SystemClock.elapsedRealtime() - start) + " ms");
     }
 

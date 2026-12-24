@@ -19,10 +19,14 @@ final class Library {
     /** Looks that change light and colour the way an eye would wish, without a tint. */
     private static final List<String> NATURAL =
             java.util.Arrays.asList("Bright", "Airy", "Vivid", "Rich", "Warm", "Bold");
-    /** Takes the yellow out of a room lit by lamps, which is natural there and nowhere else. */
-    private static final String COOLING = "Cool";
     /** Natural, but not in a black and white photo. */
     private static final String WARMING = "Warm";
+    /** A change of so many steps is plain to see, and what each step less costs a natural look. */
+    private static final double VISIBLE = 7;
+    private static final double SEEN = 0.35;
+    /** What natural looks add in depth, and how much more if they change little otherwise. */
+    private static final double DEPTH = 0.12;
+    private static final double MORE_DEPTH = 0.5;
     /** So many looks at the start are natural ones. */
     private static final int NATURAL_FIRST = 3;
     /** Kinds of scene that have a say. */
@@ -207,13 +211,22 @@ final class Library {
         }
         m.photos = Math.round(photos);
         float[] common = new float[looks];
+        float people = share(areas[Edit.PERSON]);
+        float outside = share(areas[Edit.SKY]) + share(areas[Edit.PLANTS]) + share(areas[Edit.WATER]);
         m.looks = new Look[looks];
+        m.natural = new boolean[looks];
+        double colour = 0;
+        for (int i = 0; i < lab[0].length; i++) {
+            colour += Math.hypot(lab[1][i], lab[2][i]) / lab[0].length;
+        }
+        boolean grey = colour < 3;
         for (int k = 0; k < looks; k++) {
             for (int j = 0; j < Look.SIZE; j++) {
                 goal[k][j] /= (float) sum[k];
             }
             common[k] = (float) (chosen[k] * Math.pow((chosen[k] + 0.01) / (overall[k] + 0.01), 0.7));
-            m.looks[k] = new Look(names[k], k, goal[k], light, own);
+            m.natural[k] = NATURAL.contains(names[k]) && !(grey && WARMING.equals(names[k]));
+            m.looks[k] = look(k, goal[k], light, own, m.natural[k], lab, people, outside);
         }
         m.mono = new Look(names[looks], looks);
 
@@ -231,26 +244,16 @@ final class Library {
             }
             judged[k] = s;
         }
-        float people = 0f;
-        for (float v : areas[Edit.PERSON]) {
-            people += v / areas[Edit.PERSON].length;
-        }
         standardise(common);
         standardise(judged);
         m.score = new float[looks];
-        m.natural = new boolean[looks];
         m.effect = new float[looks][];
-        boolean yellow = yellow(lab);
-        double colour = 0;
-        for (int i = 0; i < lab[0].length; i++) {
-            colour += Math.hypot(lab[1][i], lab[2][i]) / lab[0].length;
-        }
-        boolean grey = colour < 3;
         for (int k = 0; k < looks; k++) {
-            m.score[k] = 0.5f * common[k] + judged[k] - dull(m.looks[k], lab, people);
+            m.score[k] = 0.5f * common[k] + judged[k] - dull(m.looks[k], lab, people, outside);
             m.effect[k] = effect(m.looks[k], lab);
-            m.natural[k] = NATURAL.contains(names[k]) && !(grey && WARMING.equals(names[k]))
-                    || yellow && COOLING.equals(names[k]);
+            if (m.natural[k]) {
+                m.score[k] -= (float) (SEEN * Math.max(0, VISIBLE - change(m.looks[k], lab)));
+            }
         }
         return m;
     }
@@ -261,9 +264,10 @@ final class Library {
      * is grey or white, or the skin. Such looks are for choosing on purpose, not to be the first
      * suggestion.
      *
-     * @param people share of the picture that shows people, 0..1
+     * @param people  share of the picture that shows people, 0..1
+     * @param outside share that shows sky, plants and water. Evening light may glow there.
      */
-    static float dull(Look look, float[][] lab, float people) {
+    static float dull(Look look, float[][] lab, float people, float outside) {
         int n = lab[0].length;
         double before = 0;
         double after = 0;
@@ -315,10 +319,60 @@ final class Library {
                 cast[i] /= grey;
             }
             tinted = Math.max(0, tint(cast[2], cast[3]) - Math.max(1.5, tint(cast[0], cast[1])))
-                    * Math.min(1, grey / n / 0.25) * (1 + 2 * Math.min(0.5, people));
+                    * Math.min(1, grey / n / 0.25) * (1 + 2 * Math.min(0.5, people))
+                    * (1 - 0.75 * Math.min(1, outside / 0.5));
         }
         return (float) Math.min(4, 0.15 * darker + 0.12 * flatter + 0.08 * milky + 4 * paler
                 + 6 * burnt / n + 4 * crushed / n + 0.45 * tinted);
+    }
+
+    /**
+     * A look for this photo. A natural one that would hardly show is made stronger, for as long as
+     * that does the photo no harm.
+     */
+    private Look look(int k, float[] goal, float[] light, float[] own, boolean natural,
+            float[][] lab, float people, float outside) {
+        Look l = new Look(names[k], k, goal, light, own, natural);
+        if (!natural) {
+            return l;
+        }
+        float harm = dull(l, lab, people, outside) + 0.2f;
+        for (float more = 1.2f; more < 2.1f && change(l, lab) < VISIBLE; more += 0.2f) {
+            float[] g = goal.clone();
+            for (int i = 0; i < g.length; i++) {
+                g[i] *= more;
+            }
+            Look stronger = new Look(names[k], k, g, light, own, true);
+            if (dull(stronger, lab, people, outside) > harm) {
+                break;
+            }
+            l = stronger;
+        }
+        l.depth = (float) (DEPTH + MORE_DEPTH * Math.max(0, 1 - change(l, lab) / VISIBLE));
+        return l;
+    }
+
+    private static float share(float[] area) {
+        float sum = 0f;
+        for (float v : area) {
+            sum += v / area.length;
+        }
+        return sum;
+    }
+
+    /** How much a look changes a photo, in steps of lightness and colour. */
+    private static double change(Look look, float[][] lab) {
+        double sum = 0;
+        int n = lab[0].length;
+        for (int i = 0; i < n; i++) {
+            float x = Math.max(0f, Math.min(100f, lab[0][i]));
+            float y = look.tone[(int) (x * Look.FINE)];
+            float gain = look.colour[(int) Look.hue(lab[1][i], lab[2][i])] - 1f;
+            float a = lab[1][i] * gain + look.red[(int) (y * Look.FINE)];
+            float b = lab[2][i] * gain + look.yellow[(int) (y * Look.FINE)];
+            sum += Math.sqrt((y - x) * (y - x) + a * a + b * b);
+        }
+        return sum / n;
     }
 
     private static float[] effect(Look look, float[][] lab) {
@@ -344,18 +398,6 @@ final class Library {
                     + (a[i + 2] - b[i + 2]) * (a[i + 2] - b[i + 2]));
         }
         return sum / (a.length / 3);
-    }
-
-    /** Whether what should be grey is yellow. */
-    private static boolean yellow(float[][] lab) {
-        double sum = 0;
-        double all = 1e-6;
-        for (int i = 0; i < lab[0].length; i++) {
-            double w = Math.max(0, 1 - Math.hypot(lab[1][i], lab[2][i]) / 28) * lab[0][i];
-            sum += w * lab[2][i];
-            all += w;
-        }
-        return sum / all > 9;
     }
 
     /** How tinted a grey looks. A little warmth is pleasant; green and purple are not. */

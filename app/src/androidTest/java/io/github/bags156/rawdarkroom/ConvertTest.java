@@ -24,6 +24,7 @@ import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.photo.Look;
 import io.github.bags156.rawdarkroom.photo.Retoucher;
+import io.github.bags156.rawdarkroom.photo.Tune;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -124,13 +125,14 @@ public class ConvertTest {
     @Test
     public void strengthGoesFromTheOriginalToTheLook() throws Exception {
         Uri source = save(photo(ColorSpace.get(ColorSpace.Named.SRGB)));
-        Retoucher.Plan plan = Converter.study(Media.decode(resolver, source, 600));
+        Retoucher.Plan plan = Converter.study(Media.decode(resolver, source, 600), false);
         Look look = plan.blackAndWhite();
         // How much bluer than red the sky is.
         double[] blue = new double[3];
         float[] strengths = {0f, 0.5f, 1f};
         for (int i = 0; i < blue.length; i++) {
-            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, plan, look, strengths[i]);
+            Uri copy = Converter.convert(resolver, source, "IMG_2.jpg", 0, plan, look, strengths[i],
+                    Tune.NONE);
             assertNotNull(copy);
             Bitmap b = Media.decode(resolver, copy, 0);
             for (int x = 300; x < 500; x++) {

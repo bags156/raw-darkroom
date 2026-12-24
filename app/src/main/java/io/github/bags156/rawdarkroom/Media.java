@@ -7,9 +7,11 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
+import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -30,6 +32,8 @@ public final class Media {
     /** Everything the app saves goes to Pictures/RawDarkroom. */
     public static final String OUTPUT_FOLDER = "RawDarkroom";
     public static final String OUTPUT_PATH = Environment.DIRECTORY_PICTURES + "/" + OUTPUT_FOLDER;
+
+    private static final String DNG = "image/x-adobe-dng";
 
     private static final String[] EXIF_TAGS = {
         "DateTime", "DateTimeOriginal", "DateTimeDigitized", "OffsetTime", "OffsetTimeOriginal",
@@ -90,7 +94,9 @@ public final class Media {
         ImageDecoder.Source source = ImageDecoder.createSource(resolver, uri);
         final ColorSpace srgb = ColorSpace.get(ColorSpace.Named.SRGB);
         final ColorSpace p3 = ColorSpace.get(ColorSpace.Named.DISPLAY_P3);
+        final boolean[] dng = {false};
         Bitmap bmp = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+            dng[0] = DNG.equals(info.getMimeType());
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             decoder.setMutableRequired(true);
             ColorSpace own = info.getColorSpace();
@@ -112,7 +118,68 @@ public final class Media {
             }
             bmp = converted;
         }
-        return bmp;
+        return dng[0] || isRaw(resolver, uri, "") ? upright(resolver, uri, bmp) : bmp;
+    }
+
+    /**
+     * Turns a RAW photo the way the camera was held. Android does that for other photos, but passes
+     * over the note in a DNG file.
+     */
+    private static Bitmap upright(ContentResolver resolver, Uri uri, Bitmap bmp) throws IOException {
+        int degrees = 0;
+        boolean wide = true;
+        try (ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r")) {
+            if (file != null) {
+                ExifInterface exif = new ExifInterface(file.getFileDescriptor());
+                switch (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                    case ExifInterface.ORIENTATION_ROTATE_90:
+                        degrees = 90;
+                        break;
+                    case ExifInterface.ORIENTATION_ROTATE_180:
+                        degrees = 180;
+                        break;
+                    case ExifInterface.ORIENTATION_ROTATE_270:
+                        degrees = 270;
+                        break;
+                    default:
+                        break;
+                }
+                wide = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 1)
+                        >= exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Then it stays as it is.
+        }
+        // Some files bring a finished picture along, which may be upright already.
+        boolean asStored = bmp.getWidth() >= bmp.getHeight() == wide;
+        if (degrees == 0 || degrees != 180 && !asStored) {
+            return bmp;
+        }
+        Matrix turn = new Matrix();
+        turn.postRotate(degrees);
+        Bitmap turned = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), turn, false);
+        bmp.recycle();
+        if (!turned.isMutable() || turned.getConfig() != Bitmap.Config.ARGB_8888) {
+            Bitmap copy = turned.copy(Bitmap.Config.ARGB_8888, true);
+            turned.recycle();
+            if (copy == null) {
+                throw new IOException("not enough memory");
+            }
+            return copy;
+        }
+        return turned;
+    }
+
+    /** Whether a photo is a DNG file, as the camera's expert mode saves them. */
+    public static boolean isRaw(ContentResolver resolver, Uri uri, String name) {
+        String type = null;
+        try {
+            type = resolver.getType(uri);
+        } catch (RuntimeException ignored) {
+            // The name has to do.
+        }
+        return DNG.equals(type)
+                || name.toLowerCase(java.util.Locale.ROOT).endsWith(".dng");
     }
 
     /** One photo of the phone's library. */

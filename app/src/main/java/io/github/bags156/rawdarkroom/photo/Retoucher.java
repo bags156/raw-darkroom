@@ -98,6 +98,10 @@ public final class Retoucher {
         final float[] pale;
         /** How much of the repair to do. */
         private float repair = REPAIR;
+        /** How many times as much light a RAW photo gets, 1 or more. */
+        private float exposure = 1f;
+        /** Factors for X and Z that take the tint of lamps out, or null. */
+        private float[] white;
         private Library library;
         private Library.Match match;
 
@@ -173,9 +177,21 @@ public final class Retoucher {
 
     /** Looks at a photo and finds the looks for it. */
     public Plan study(Picture photo, Space space, Rows rows) throws InterruptedException {
+        return study(photo, space, rows, false);
+    }
+
+    /** @param raw whether this comes straight from the sensor, where it is often dark */
+    public Plan study(Picture photo, Space space, Rows rows, boolean raw)
+            throws InterruptedException {
         final int side = Eye.SIDE;
         final float[][] seen = Grid.small(photo, side, side, rows);
         space.toSrgb(seen);
+        final int[] px = new int[side * side];
+        for (int i = 0; i < px.length; i++) {
+            px[i] = 0xFF000000 | to8(seen[0][i]) << 16 | to8(seen[1][i]) << 8 | to8(seen[2][i]);
+        }
+        float exposure = raw ? exposure(seen) : 1f;
+        expose(seen, exposure);
         Eye.Sight sight = eye.look(seen, rows);
 
         int s = Taste.SIDE;
@@ -194,6 +210,7 @@ public final class Retoucher {
         int h = Math.max(1, (int) Math.round(photo.height() * k));
         small = Grid.small(photo, w, h, rows);
         space.toSrgb(small);
+        expose(small, exposure);
         lab = Space.lab(small);
         int reach = (int) Math.max(1, Math.round(REACH * Math.max(w, h)));
         float[][] areas = fit(sight, small, w, h, reach, 1e-3, 0, rows);
@@ -205,6 +222,7 @@ public final class Retoucher {
             pale[i] = clamp((70f - (float) Math.hypot(lab[1][i], lab[2][i])) / 25f);
         }
         Plan plan = new Plan(said, Taste.skinLightness(stats), w, h, areas, skin, lab[0], pale);
+        plan.exposure = exposure;
 
         // A repair may deepen a sky, but not make the photo as a whole dark.
         double before = 0;
@@ -218,10 +236,52 @@ public final class Retoucher {
         }
 
         // The looks start from the repaired photo, so that is what has to be measured.
-        final int[] px = new int[side * side];
-        for (int i = 0; i < px.length; i++) {
-            px[i] = 0xFF000000 | to8(seen[0][i]) << 16 | to8(seen[1][i]) << 8 | to8(seen[2][i]);
+        lab = repaired(plan, px, rows);
+        plan.white = White.balance(lab, rough);
+        if (plan.white != null) {
+            lab = repaired(plan, px, rows);
         }
+        plan.library = library;
+        plan.match = library.match(sight.mark, rough, lab);
+        return plan;
+    }
+
+    /** How many times as much light a photo from the sensor needs to look ordinary. */
+    private static float exposure(float[][] seen) {
+        int n = seen[0].length;
+        float[] y = new float[n];
+        for (int i = 0; i < n; i++) {
+            y[i] = 0.2126f * Space.LIGHT[to8(seen[0][i])] + 0.7152f * Space.LIGHT[to8(seen[1][i])]
+                    + 0.0722f * Space.LIGHT[to8(seen[2][i])];
+        }
+        java.util.Arrays.sort(y);
+        double wanted = Math.log(0.17 / Math.max(0.002, y[n / 2])) / Math.log(2) * 0.75;
+        // A photo that has bright places already is of something dark, such as a night.
+        double room = Math.log(1 / Math.max(0.002, y[n - 1 - n / 200])) / Math.log(2) + 0.8;
+        return (float) Math.pow(2, Math.max(0, Math.min(2.5, Math.min(wanted, room))));
+    }
+
+    /** Does what {@link #apply} does with more light, for display values. */
+    private static void expose(float[][] rgb, float times) {
+        if (times <= 1f) {
+            return;
+        }
+        for (int i = 0; i < rgb[0].length; i++) {
+            float r = Space.LIGHT[to8(rgb[0][i])];
+            float g = Space.LIGHT[to8(rgb[1][i])];
+            float b = Space.LIGHT[to8(rgb[2][i])];
+            float k = times / (1f + (times - 1f) * (0.2126f * r + 0.7152f * g + 0.0722f * b));
+            rgb[0][i] = Math.min(255f, Space.shown(r * k));
+            rgb[1][i] = Math.min(255f, Space.shown(g * k));
+            rgb[2][i] = Math.min(255f, Space.shown(b * k));
+        }
+    }
+
+    /** The small copy of a photo after its repair, in Lab at the size the library works with. */
+    private static float[][] repaired(Plan plan, final int[] px, Rows rows)
+            throws InterruptedException {
+        final int side = Eye.SIDE;
+        final float[][] out = new float[3][side * side];
         apply(plan, null, 1f, new Picture() {
             @Override
             public int width() {
@@ -240,16 +300,15 @@ public final class Retoucher {
         }, Space.SRGB, rows, (argb, y, count) -> {
             for (int i = 0; i < count * side; i++) {
                 for (int c = 0; c < 3; c++) {
-                    seen[c][y * side + i] = argb[i] >> 16 - 8 * c & 255;
+                    out[c][y * side + i] = argb[i] >> 16 - 8 * c & 255;
                 }
             }
         });
+        float[][] small = new float[3][];
         for (int c = 0; c < 3; c++) {
-            small[c] = Grid.shrink(seen[c], side, side, s, s);
+            small[c] = Grid.shrink(out[c], side, side, Taste.SIDE, Taste.SIDE);
         }
-        plan.library = library;
-        plan.match = library.match(sight.mark, rough, Space.lab(small));
-        return plan;
+        return Space.lab(small);
     }
 
     private static float[][] fit(Eye.Sight sight, float[][] rgb, int w, int h, int radius,
@@ -293,7 +352,13 @@ public final class Retoucher {
      * @param look     one of the plan's, or null for the repair alone
      * @param strength 0 for the original, 1 for the look, and anything in between
      */
-    public static void apply(final Plan plan, final Look look, final float strength,
+    public static void apply(Plan plan, Look look, float strength, Picture photo, Space space,
+            Rows rows, Picture.Sink sink) throws InterruptedException {
+        apply(plan, look, strength, Tune.NONE, photo, space, rows, sink);
+    }
+
+    /** The same, with what the hand adds after the look. */
+    public static void apply(final Plan plan, final Look look, final float strength, final Tune tune,
             final Picture photo, Space space, Rows rows, final Picture.Sink sink)
             throws InterruptedException {
         final float[] e = Edit.of(plan.said, plan.repair, plan.skinLightness, 1f);
@@ -360,7 +425,16 @@ public final class Retoucher {
         final float[] to = space.toXyz;
         final float[] from = space.fromXyz;
         final float more = e[Edit.COLOUR];
-        final float keep = 1f - strength;
+        // A tuned photo is mixed with the original before it is tuned, others at the very end.
+        final boolean tuned = !tune.isNone();
+        final boolean mix = tuned && strength < 1f;
+        final float keep = tuned ? 0f : 1f - strength;
+        final float whole = 1f - keep;
+        final float[] tones = tune.tones(steps + 1, FINE);
+        final float gain0 = plan.exposure;
+        final float depth = look == null ? 0f : look.depth;
+        final float whiteX = plan.white == null ? 1f : plan.white[0];
+        final float whiteZ = plan.white == null ? 1f : plan.white[1];
         final float[] mono = new float[steps];
         for (int i = 0; i < steps; i++) {
             mono[i] = middle[i] * 8f * (float) Math.tanh((i / FINE - 50f) / 22f);
@@ -398,9 +472,28 @@ public final class Retoucher {
                     float r = linear[c >> 16 & 255];
                     float g = linear[c >> 8 & 255];
                     float b = linear[c & 255];
-                    float fx = Space.seen(to[0] * r + to[1] * g + to[2] * b);
-                    float fy = Space.seen(to[3] * r + to[4] * g + to[5] * b);
-                    float fz = Space.seen(to[6] * r + to[7] * g + to[8] * b);
+                    float fx = to[0] * r + to[1] * g + to[2] * b;
+                    float fy = to[3] * r + to[4] * g + to[5] * b;
+                    float fz = to[6] * r + to[7] * g + to[8] * b;
+                    float l0 = 0f;
+                    float a0 = 0f;
+                    float b0 = 0f;
+                    if (mix) {
+                        float s0 = Space.seen(fy);
+                        l0 = 116f * s0 - 16f;
+                        a0 = 500f * (Space.seen(fx) - s0);
+                        b0 = 200f * (s0 - Space.seen(fz));
+                    }
+                    if (gain0 > 1f) {
+                        // More light, but white stays white.
+                        float gain = gain0 / (1f + (gain0 - 1f) * (fy > 1f ? 1f : fy));
+                        fx *= gain;
+                        fy *= gain;
+                        fz *= gain;
+                    }
+                    fx = Space.seen(whiteX * fx);
+                    fy = Space.seen(fy);
+                    fz = Space.seen(whiteZ * fz);
                     float was = 116f * fy - 16f;
 
                     int i = column[x];
@@ -463,6 +556,10 @@ public final class Retoucher {
                         float at = l * Look.FINE;
                         int q = (int) at;
                         n = look.tone[q] + (look.tone[q + 1] - look.tone[q]) * (at - q);
+                        // Less for faces, where it would show every line, and for smooth skies.
+                        float apart = (l - near) * depth * (1f - 0.75f * skin) * (1f - 0.5f * sky);
+                        n += middle[(int) (n * FINE)] * (apart < -8f ? -8f : (apart > 8f ? 8f : apart));
+                        n = n < 0f ? 0f : (n > 100f ? 100f : n);
                         if (n < l) {
                             // Faces stay out of the dark.
                             float face = 1.7f * skin;
@@ -503,6 +600,31 @@ public final class Retoucher {
                         ra = a;
                     }
 
+                    if (tuned) {
+                        if (mix) {
+                            n = l0 + (n - l0) * strength;
+                            ra = a0 + (ra - a0) * strength;
+                            rb = b0 + (rb - b0) * strength;
+                            n = n < 0f ? 0f : (n > 100f ? 100f : n);
+                        }
+                        float at = n * FINE;
+                        int q = (int) at;
+                        float l = tones[q] + (tones[q + 1] - tones[q]) * (at - q);
+                        float up = (l > 2f ? l : 2f) / (n > 2f ? n : 2f);
+                        float gain = (float) Math.sqrt(up > 2f ? 2f : up);
+                        if (tune.colour < 0f) {
+                            gain *= 1f + tune.colour;
+                        } else {
+                            float vivid = (float) Math.sqrt(ra * ra + rb * rb);
+                            gain *= 1f + 0.8f * tune.colour * (1f - 0.6f * skin)
+                                    * (1f - 0.7f * clamp((vivid - STRONG) / (STRONGEST - STRONG)));
+                        }
+                        n = l;
+                        float warmer = tune.warmth * clamp(n / 14f) * clamp((103f - n) / 12f);
+                        ra = ra * gain + 3f * warmer;
+                        rb = rb * gain + 15f * warmer;
+                    }
+
                     fy = (n + 16f) * (1f / 116f);
                     fx = Space.light(fy + ra * (1f / 500f));
                     fz = Space.light(fy - rb * (1f / 200f));
@@ -521,9 +643,9 @@ public final class Retoucher {
                     }
                     // A trace of noise hides the steps between 8-bit levels in smooth skies.
                     float grain = grain(x, y);
-                    r = (c >> 16 & 255) * keep + (Space.shown(r) + grain) * strength;
-                    g = (c >> 8 & 255) * keep + (Space.shown(g) + grain) * strength;
-                    b = (c & 255) * keep + (Space.shown(b) + grain) * strength;
+                    r = (c >> 16 & 255) * keep + (Space.shown(r) + grain) * whole;
+                    g = (c >> 8 & 255) * keep + (Space.shown(g) + grain) * whole;
+                    b = (c & 255) * keep + (Space.shown(b) + grain) * whole;
                     px[o + x] = 0xFF000000 | to8(r) << 16 | to8(g) << 8 | to8(b);
                 }
             }
