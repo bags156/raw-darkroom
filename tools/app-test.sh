@@ -71,6 +71,19 @@ scan
 sleep 3
 adb logcat -c
 
+# slide "LABEL" PERCENT: puts a finger on a slider and leaves it at that share of its length.
+slide() {
+  local xy
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  xy=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -E "content-desc=\"$1\"" \
+    | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' | head -1)
+  [ -n "$xy" ] || { fail "no slider for $1"; return 1; }
+  # shellcheck disable=SC2086
+  set -- $2 $xy
+  local y=$((($3 + $5) / 2)) from=$((($2 + $4) / 2)) to=$(($2 + ($4 - $2) * $1 / 100))
+  adb shell input swipe $from $y $to $y 900
+}
+
 # looks: the names of the looks on offer, in the order of the strip.
 looks() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
@@ -166,6 +179,18 @@ for photo in portrait shade coffee cat; do
     screen "slider-$photo"
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     adb shell cat /sdcard/ui.xml | grep -qE 'text="(4[89]|5[012])%"' || fail "the slider is not in the middle"
+    # The other controls: warmer and lighter.
+    tap "Warmth"
+    sleep 1
+    slide "Warmer or cooler" 70
+    sleep 1
+    tap "Light"
+    sleep 1
+    slide "Lighter or darker" 65
+    sleep 3
+    screen "tuned-$photo"
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    adb shell cat /sdcard/ui.xml | grep -q 'text="Warmth •"' || fail "warmth is not marked as changed"
     # Hold the photo: the original shows.
     adb shell input swipe 500 700 500 700 1500 &
     sleep 1
@@ -189,6 +214,29 @@ for photo in portrait shade coffee cat; do
   sleep 1
 done
 
+# A RAW file opens like any other photo.
+before=$(count)
+id=$(adb shell content query --uri content://media/external/images/media --projection _id \
+  --where "\"_display_name='rocket.dng'\"" | sed -nE 's/.*_id=([0-9]+).*/\1/p' | tail -1 | tr -d '\r')
+if [ -z "$id" ]; then
+  fail "the RAW file is not in the library"
+else
+  adb shell am start -W -a android.intent.action.SEND -t image/x-adobe-dng \
+    --eu android.intent.extra.STREAM "content://media/external/images/media/$id" \
+    --grant-read-uri-permission -n "$PKG/.EditActivity" > /dev/null
+  wait_for "Save" || fail "the RAW file never got ready"
+  sleep 1
+  screen raw
+  echo "raw looks: $(looks | tr '\n' ' ')"
+  if tap "Save" && wait_more "$before"; then
+    sleep 3
+    adb pull "$SAVED/rocket_edited.jpg" "$OUT/rocket-after.jpg" > /dev/null || fail "no copy of the RAW file"
+  else
+    fail "the RAW file was not saved"; screen failed-raw
+  fi
+  tap "Close"
+fi
+
 # New photos from the camera, by themselves.
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$PKG/.camera.CameraActivity" > /dev/null
@@ -207,7 +255,6 @@ if tap "Edit new photos automatically"; then
     fail "a new camera photo was not edited"
   fi
 fi
-tap "Develop RAW photos" && { sleep 2; screen raw; adb shell input keyevent KEYCODE_BACK; sleep 1; }
 tap "Back"
 sleep 1
 tap "Edited"

@@ -40,9 +40,9 @@ public class LookTest {
         for (int i = 0; i < Look.TINT; i++) {
             goal[i] = -10f;
         }
-        Look fresh = new Look("dark", 0, goal, LIGHT, new float[Look.SIZE]);
+        Look fresh = new Look("dark", 0, goal, LIGHT, new float[Look.SIZE], false);
         float[] own = goal.clone();
-        Look again = new Look("dark", 0, goal, LIGHT, own);
+        Look again = new Look("dark", 0, goal, LIGHT, own, false);
         int middle = (int) (48 * Look.FINE);
         float first = 48 - fresh.tone[middle];
         float second = 48 - again.tone[middle];
@@ -59,7 +59,7 @@ public class LookTest {
                 goal[i] = (float) random.nextGaussian() * 20;
                 own[i] = (float) random.nextGaussian() * 20;
             }
-            Look l = new Look("wild", 0, goal, LIGHT, own);
+            Look l = new Look("wild", 0, goal, LIGHT, own, false);
             float before = -1f;
             for (float t : l.tone) {
                 assertTrue(t >= before && t >= 0f && t <= 100f);
@@ -83,7 +83,7 @@ public class LookTest {
             room[2][i] = 12 + 10 * (random.nextFloat() - 0.5f);
         }
         float[] none = new float[Look.SIZE];
-        assertEquals(0f, Library.dull(new Look("same", 0, none, LIGHT, none), room, 0f), 0.05f);
+        assertEquals(0f, Library.dull(new Look("same", 0, none, LIGHT, none, false), room, 0f, 0f), 0.05f);
         for (int kind = 0; kind < 3; kind++) {
             float[] goal = new float[Look.SIZE];
             for (int i = 0; i < Look.SIZE; i++) {
@@ -95,8 +95,24 @@ public class LookTest {
                     goal[i] = 3f;
                 }
             }
-            float is = Library.dull(new Look("less", 0, goal, LIGHT, none), room, 0f);
+            float is = Library.dull(new Look("less", 0, goal, LIGHT, none, false), room, 0f, 0f);
             assertTrue("kind " + kind + ": " + is, is > 0.4f);
         }
+    }
+
+    /** Trees at dusk must not turn into black shapes. */
+    @Test
+    public void naturalLooksKeepTheShadows() {
+        float[] dusk = {1f, 5f, 9f, 14f, 24f, 60f, 75f, 82f, 86f};
+        float[] goal = new float[Look.SIZE];
+        java.util.Arrays.fill(goal, 0, 5, -8f);
+        Look style = new Look("style", 0, goal, dusk, new float[Look.SIZE], false);
+        Look natural = new Look("natural", 0, goal, dusk, new float[Look.SIZE], true);
+        for (int x = 5; x <= 24; x++) {
+            float y = natural.tone[(int) (x * Look.FINE)];
+            assertTrue(x + " became " + y, y > x - 1f);
+            assertTrue(style.tone[(int) (x * Look.FINE)] < y);
+        }
+        assertEquals("black stays black", 0f, natural.tone[0], 1.5f);
     }
 }

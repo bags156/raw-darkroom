@@ -26,8 +26,10 @@ import io.github.bags156.rawdarkroom.auto.AutoSettings;
 import io.github.bags156.rawdarkroom.auto.Converter;
 import io.github.bags156.rawdarkroom.photo.Look;
 import io.github.bags156.rawdarkroom.photo.Retoucher;
+import io.github.bags156.rawdarkroom.photo.Tune;
 import io.github.bags156.rawdarkroom.ui.LookStrip;
 import io.github.bags156.rawdarkroom.ui.PhotoView;
+import io.github.bags156.rawdarkroom.ui.Track;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.io.IOException;
@@ -54,6 +56,16 @@ public class EditActivity extends Activity {
     /** Looks kept at screen size, so that going back to one is immediate. */
     private static final int KEPT = 4;
 
+    /** Longest side of the photo while a slider is moved, so that it follows the finger. */
+    private static final int MOVING_SIZE = 1000;
+
+    private static final int STRENGTH = 0;
+    private static final String[] CONTROLS = {"Strength", "Light", "Contrast", "Warmth", "Color"};
+    private static final String[] SPOKEN = {"How strong the look is", "Lighter or darker",
+        "More or less contrast", "Warmer or cooler", "More or less color"};
+    /** So close to the middle, the slider means nothing at all. */
+    private static final int SNAP = 4;
+
     /** Saving goes on when the screen is left. */
     private static final ExecutorService SAVING = Executors.newSingleThreadExecutor();
 
@@ -65,9 +77,16 @@ public class EditActivity extends Activity {
     private TextView headline;
     private TextView detail;
     private LookStrip strip;
-    private View strengthRow;
+    private View controls;
+    private final TextView[] tabs = new TextView[CONTROLS.length];
     private SeekBar bar;
+    private Track track;
     private TextView amount;
+    /** The control that the slider moves now. */
+    private int control;
+    /** How strong the look is, 0 to 100, and what the hand adds, -100 to 100 each. */
+    private final int[] values = {100, 0, 0, 0, 0};
+    private boolean moving;
     private TextView share;
     private TextView save;
 
@@ -84,6 +103,14 @@ public class EditActivity extends Activity {
     private boolean busy;
     private boolean hinted;
     private final LinkedHashMap<Integer, Bitmap> kept = new LinkedHashMap<>(8, 0.75f, true);
+    /** The photo for {@link #MOVING_SIZE}. */
+    private Bitmap rawSmall;
+    /** The tuned photo on the screen, and what it shows; one more of each size waits its turn. */
+    private Bitmap tuned;
+    private String tunedOf;
+    private Bitmap spareSmall;
+    private Bitmap spareLarge;
+    private boolean tuning;
 
     private boolean saving;
     /** The saved copy, and the look and strength it was saved with. */
@@ -113,15 +140,6 @@ public class EditActivity extends Activity {
         }
         source = photos.get(0);
         name = Media.displayName(getContentResolver(), source);
-        if (isRaw(source, name)) {
-            Intent raw = new Intent(this, MainActivity.class).setAction(Intent.ACTION_SEND)
-                    .putExtra(Intent.EXTRA_STREAM, source)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            raw.setClipData(ClipData.newRawUri(null, source));
-            startActivity(raw);
-            finish();
-            return;
-        }
         build();
         load();
     }
@@ -151,16 +169,6 @@ public class EditActivity extends Activity {
             list.add(intent.getData());
         }
         return list;
-    }
-
-    private boolean isRaw(Uri photo, String name) {
-        String type = null;
-        try {
-            type = getContentResolver().getType(photo);
-        } catch (RuntimeException ignored) {
-            // The name has to do.
-        }
-        return "image/x-adobe-dng".equals(type) || name.toLowerCase(Locale.ROOT).endsWith(".dng");
     }
 
     // ------------------------------------------------------------------------------- Layout
@@ -236,39 +244,64 @@ public class EditActivity extends Activity {
         stripLp.topMargin = Ui.dp(this, 12);
         bottom.addView(strip, stripLp);
 
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout names = new LinearLayout(this);
+        names.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), 0);
+        for (int i = 0; i < CONTROLS.length; i++) {
+            final int which = i;
+            TextView t = Ui.text(this, CONTROLS[i], 14, Ui.TEXT_2, true);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setMinHeight(Ui.dp(this, 44));
+            t.setClickable(true);
+            t.setFocusable(true);
+            t.setOnClickListener(v -> control(which));
+            tabs[i] = t;
+            names.addView(t, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, CONTROLS[i].length() > 6 ? 1.25f : 1f));
+        }
+        panel.addView(names, Ui.matchWidth());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(pad, Ui.dp(this, 6), pad, 0);
-        row.addView(Ui.text(this, "Strength", 13.5f, Ui.TEXT_2, false));
+        row.setPadding(pad, 0, pad, 0);
         bar = new SeekBar(this);
-        bar.setMax(100);
-        bar.setProgress(100);
         Ui.tint(bar);
-        bar.setContentDescription("How strong the look is");
+        track = new Track(this);
+        bar.setProgressDrawable(track);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
-                amount.setText(String.format(Locale.US, "%d%%", progress));
-                view.setMix(progress / 100f);
-                showButtons();
+                if (fromUser) {
+                    int v = control == STRENGTH ? progress : progress - 100;
+                    values[control] = control != STRENGTH && Math.abs(v) <= SNAP ? 0 : v;
+                    showValue();
+                    changed();
+                }
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar b) {
+                moving = true;
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar b) {
+                moving = false;
+                control(control);
+                changed();
             }
         });
         row.addView(bar, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
-        amount = Ui.text(this, "100%", 13.5f, Ui.TEXT_2, false);
+        amount = Ui.text(this, "", 13.5f, Ui.TEXT_2, false);
         amount.setGravity(Gravity.END);
-        amount.setMinWidth(Ui.dp(this, 40));
+        amount.setMinWidth(Ui.dp(this, 42));
         row.addView(amount);
-        strengthRow = row;
-        bottom.addView(row, Ui.matchWidth());
+        panel.addView(row, Ui.matchWidth());
+        controls = panel;
+        bottom.addView(panel, Ui.matchWidth());
+        control(STRENGTH);
         root.addView(bottom, Ui.matchWidth());
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -294,7 +327,44 @@ public class EditActivity extends Activity {
         enable(share, ready && picked > 0 && !saving);
         boolean on = ready && picked > 0 && !saving;
         bar.setEnabled(on);
-        strengthRow.setAlpha(on ? 1f : 0.4f);
+        for (TextView t : tabs) {
+            t.setEnabled(on);
+        }
+        controls.setAlpha(on ? 1f : 0.4f);
+    }
+
+    // ----------------------------------------------------------------------------- Controls
+
+    /** Gives the slider to one of the controls. */
+    private void control(int which) {
+        control = which;
+        track.zero(which == STRENGTH ? 0f : 0.5f);
+        bar.setMax(which == STRENGTH ? 100 : 200);
+        bar.setProgress(which == STRENGTH ? values[which] : values[which] + 100);
+        bar.setContentDescription(SPOKEN[which]);
+        showValue();
+    }
+
+    private void showValue() {
+        int v = values[control];
+        amount.setText(control == STRENGTH ? String.format(Locale.US, "%d%%", v)
+                : (v == 0 ? "0" : String.format(Locale.US, "%+d", v)));
+        for (int i = 0; i < tabs.length; i++) {
+            // What was changed stays marked, so that it can be found again.
+            boolean used = i != STRENGTH && values[i] != 0;
+            tabs[i].setText(used ? CONTROLS[i] + " •" : CONTROLS[i]);
+            tabs[i].setTextColor(i == control ? Ui.TEXT : (used ? Ui.ACCENT : Ui.TEXT_3));
+        }
+    }
+
+    private Tune tune() {
+        return new Tune(values[1] / 100f, values[2] / 100f, values[3] / 100f, values[4] / 100f);
+    }
+
+    /** A slider moved: shows what it does. */
+    private void changed() {
+        showPicked();
+        showButtons();
     }
 
     private static void enable(TextView button, boolean on) {
@@ -321,6 +391,7 @@ public class EditActivity extends Activity {
         final ContentResolver resolver = getContentResolver();
         work.execute(() -> {
             try {
+                final boolean isRaw = Media.isRaw(resolver, source, name);
                 final Bitmap photo = Media.decode(resolver, source, VIEW_SIZE);
                 final Bitmap copy = copy(photo);
                 show(() -> {
@@ -330,7 +401,7 @@ public class EditActivity extends Activity {
                     headline.setText("Finding photos like this…");
                     detail.setText("Comparing it with 25,000 photos by photographers");
                 });
-                final Retoucher.Plan found = Converter.study(copy);
+                final Retoucher.Plan found = Converter.study(copy, isRaw);
                 List<Look> all = found.looks(AutoSettings.liked(this));
                 final List<Look> chosen = new ArrayList<>();
                 chosen.add(null);
@@ -347,13 +418,19 @@ public class EditActivity extends Activity {
                 pictures.add(copy(small));
                 for (Look look : chosen.subList(1, chosen.size())) {
                     Bitmap b = copy(small);
-                    Converter.render(found, look, 1f, small, b);
+                    Converter.render(found, look, 1f, Tune.NONE, small, b);
                     pictures.add(b);
                 }
+                float m = Math.min(1f, MOVING_SIZE
+                        / (float) Math.max(copy.getWidth(), copy.getHeight()));
+                final Bitmap forMoving = copy(Bitmap.createScaledBitmap(copy,
+                        Math.max(1, Math.round(copy.getWidth() * m)),
+                        Math.max(1, Math.round(copy.getHeight() * m)), true));
                 final Bitmap best = copy(copy);
-                Converter.render(found, chosen.get(1), 1f, copy, best);
+                Converter.render(found, chosen.get(1), 1f, Tune.NONE, copy, best);
                 show(() -> {
                     plan = found;
+                    rawSmall = forMoving;
                     looks.addAll(chosen);
                     strip.clear();
                     for (int i = 0; i < chosen.size(); i++) {
@@ -421,8 +498,9 @@ public class EditActivity extends Activity {
             return;
         }
         if (index != picked) {
-            // A new look starts at full strength.
-            bar.setProgress(100);
+            // A new look starts at full strength. What the hand added is about the photo and stays.
+            values[STRENGTH] = 100;
+            control(control);
         }
         picked = index;
         strip.pick(index);
@@ -435,11 +513,79 @@ public class EditActivity extends Activity {
             view.show(original, null);
             return;
         }
+        if (!tune().isNone()) {
+            showTuned();
+            return;
+        }
+        view.setMix(values[STRENGTH] / 100f);
         Bitmap b = kept.get(picked);
         if (b != null) {
             view.show(original, b);
         } else if (!busy) {
             render(picked);
+        }
+    }
+
+    /** Works out the photo with everything the sliders say, always for the newest position. */
+    private void showTuned() {
+        final String wanted = choice() + (moving ? " small" : "");
+        if (wanted.equals(tunedOf)) {
+            view.setMix(1f);
+            view.show(original, tuned);
+            return;
+        }
+        if (tuning) {
+            return; // It looks again when it is done.
+        }
+        tuning = true;
+        final boolean small = moving;
+        final Look look = looks.get(picked);
+        final float strength = values[STRENGTH] / 100f;
+        final Tune tune = tune();
+        final Bitmap from = small ? rawSmall : raw;
+        final Bitmap spare = small ? spareSmall : spareLarge;
+        if (small) {
+            spareSmall = null;
+        } else {
+            spareLarge = null;
+        }
+        try {
+            work.execute(() -> {
+                Bitmap done;
+                try {
+                    done = spare != null ? spare : copy(from);
+                    Converter.render(plan, look, strength, tune, from, done);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    show(() -> {
+                        tuning = false;
+                        sayBriefly("Could not show this: " + describe(e));
+                    });
+                    return;
+                }
+                final Bitmap b = done;
+                show(() -> {
+                    tuning = false;
+                    Bitmap before = tuned;
+                    tuned = b;
+                    tunedOf = wanted;
+                    if (picked > 0 && !tune().isNone()) {
+                        view.setMix(1f);
+                        view.show(original, b);
+                    }
+                    // The one before is off the screen now and can be used again.
+                    if (before != null && before.getWidth() == rawSmall.getWidth()) {
+                        spareSmall = before;
+                    } else if (before != null) {
+                        spareLarge = before;
+                    }
+                    showPicked();
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            tuning = false; // The screen is closing.
         }
     }
 
@@ -460,7 +606,7 @@ public class EditActivity extends Activity {
                 String problem = null;
                 try {
                     done = into != null ? into : copy(raw);
-                    Converter.render(plan, look, 1f, raw, done);
+                    Converter.render(plan, look, 1f, Tune.NONE, raw, done);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return;
@@ -489,7 +635,7 @@ public class EditActivity extends Activity {
 
     /** What would be saved now. */
     private String choice() {
-        return picked + "@" + bar.getProgress();
+        return picked + "@" + values[STRENGTH] + tune();
     }
 
     private void save(final boolean thenShare) {
@@ -510,14 +656,15 @@ public class EditActivity extends Activity {
         final String title = name;
         final Retoucher.Plan decided = plan;
         final Look look = looks.get(picked);
-        final float strength = bar.getProgress() / 100f;
+        final float strength = values[STRENGTH] / 100f;
+        final Tune tune = tune();
         SAVING.execute(() -> {
             Uri saved = null;
             String problem = null;
             try {
                 ContentResolver resolver = app.getContentResolver();
                 saved = Converter.convert(resolver, photo, title, Media.dateTaken(resolver, photo),
-                        decided, look, strength);
+                        decided, look, strength, tune);
                 AutoSettings.like(app, Retoucher.number(look));
                 AutoSettings.record(app, photo, saved, title);
             } catch (InterruptedException e) {

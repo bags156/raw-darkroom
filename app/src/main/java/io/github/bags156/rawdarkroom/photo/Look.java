@@ -20,6 +20,14 @@ public final class Look {
 
     /** Looks are averages of many photos, which makes them tame. This brings them back. */
     private static final float GAIN = 1.5f;
+    /**
+     * How dark the darkest parts of a photo may get at each of {@link #SHARES}, up to the middle.
+     * What is darker than that already is not darkened further. Otherwise trees at dusk turn into
+     * black shapes.
+     */
+    private static final float[] DARKEST = {2.5f, 6f, 11f, 18f, 27f};
+    /** What an evening photo is lifted towards at the same shares, a part of the way. */
+    private static final float[] EVENING = {0f, 5f, 13f, 22f, 33f};
     /** Steps of lightness and of hue in the tables. */
     static final float FINE = 8f;
     static final int TURN = 360;
@@ -28,6 +36,8 @@ public final class Look {
     /** Its place in the library, the same for every photo. */
     final int number;
     final boolean mono;
+    /** How much more a place stands out from what is around it: depth without darker shadows. */
+    float depth;
     /** By lightness: the new lightness, and tints towards red and yellow. */
     final float[] tone = new float[(int) (100 * FINE) + 2];
     final float[] red = new float[tone.length];
@@ -47,12 +57,13 @@ public final class Look {
      * @param goal  what the look is, see {@link #SIZE}
      * @param light how light the photo is at each of {@link #SHARES}
      * @param own   how the photo differs already from what its content explains, like {@code goal}
+     * @param natural whether to keep the dark parts of the photo readable; a style may be dark
      */
-    Look(String name, int number, float[] goal, float[] light, float[] own) {
+    Look(String name, int number, float[] goal, float[] light, float[] own, boolean natural) {
         this.name = name;
         this.number = number;
         mono = false;
-        tone(goal, light, own);
+        tone(goal, light, own, natural);
 
         float[] shift = new float[6];
         final float[] weight = {1f, 0.9f, 0.55f};
@@ -90,7 +101,18 @@ public final class Look {
         }
     }
 
-    private void tone(float[] goal, float[] light, float[] own) {
+    private void tone(float[] goal, float[] light, float[] own, boolean natural) {
+        float[] steps = new float[SHARES.length];
+        for (int p = 0; p < steps.length; p++) {
+            steps[p] = clamp(GAIN * goal[p] - 0.55f * own[p], -16f, 16f);
+            if (p < DARKEST.length) {
+                float least = Math.min(0f, (natural ? 1f : 0.6f) * DARKEST[p] - light[p]);
+                steps[p] = Math.max(steps[p], least);
+                if (natural) {
+                    steps[p] = Math.max(steps[p], clamp(0.6f * (EVENING[p] - light[p]), least, 8f));
+                }
+            }
+        }
         float[] y = new float[101];
         float most = Float.NEGATIVE_INFINITY;
         for (int x = 0; x <= 100; x++) {
@@ -99,12 +121,15 @@ public final class Look {
             for (int p = 0; p < SHARES.length; p++) {
                 double far = (x - light[p]) / 11;
                 double w = Math.exp(-0.5 * far * far) + 1e-9;
-                sum += w * clamp(GAIN * goal[p] - 0.55f * own[p], -16f, 16f);
+                sum += w * steps[p];
                 all += w;
             }
             double change = sum / all * Math.pow(clamp((100 - x) / 12f, 0f, 1f), 0.7);
             if (x < 12) {
                 change *= 0.55 + 0.45 * x / 12;
+            }
+            if (natural && x < 9 && change > 0) {
+                change *= 0.25 + 0.75 * x / 9; // Black stays black.
             }
             if (x < 10 && change < 0) {
                 change *= x / 10.0;
