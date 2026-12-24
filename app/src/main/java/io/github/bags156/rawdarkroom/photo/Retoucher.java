@@ -560,11 +560,15 @@ public final class Retoucher {
                         float apart = (l - near) * depth * (1f - 0.75f * skin) * (1f - 0.5f * sky);
                         n += middle[(int) (n * FINE)] * (apart < -8f ? -8f : (apart > 8f ? 8f : apart));
                         n = n < 0f ? 0f : (n > 100f ? 100f : n);
+                        float face = 1.7f * skin;
+                        face = face > 1f ? 1f : face;
                         if (n < l) {
                             // Faces stay out of the dark.
-                            float face = 1.7f * skin;
-                            n += (l - n) * 0.85f * (face > 1f ? 1f : face);
+                            n += (l - n) * 0.85f * face;
                         } else {
+                            // A face that is light already would lose its shape and its colour.
+                            float pale = (l - 56f) * (1f / 16f);
+                            n -= (n - l) * 0.8f * face * (pale < 0f ? 0f : (pale > 1f ? 1f : pale));
                             // Lighter tones must not wash the sky out.
                             n -= (n - l) * 0.8f * sky;
                             // A strong red has no lighter version. It would only turn pink.
@@ -575,8 +579,8 @@ public final class Retoucher {
                         if (gain > 1f) {
                             gain = 1f + (gain - 1f) * (1f - 0.8f * intense);
                         }
-                        // Skin must not turn ruddy.
-                        gain = 1f + (gain - 1f) * (1f - (gain > 1f ? 0.85f : 0.5f) * skin)
+                        // Skin must not turn ruddy, and even less grey.
+                        gain = 1f + (gain - 1f) * (1f - (gain > 1f ? 0.85f * skin : 0.95f * face))
                                 * (vivid < 6f ? vivid * (1f / 6f) : 1f);
                         float up = (n > 1f ? n : 1f) / (l > 1f ? l : 1f);
                         up = up < 0.3f ? 0.3f : (up > 2f ? 2f : up);
@@ -588,7 +592,7 @@ public final class Retoucher {
                         sin = v * (1f - v2 * (1f / 6f)) * gain;
                         q = (int) (n * Look.FINE);
                         float clean = 1f - 0.75f * skin;
-                        float reds = look.red[q] * clean;
+                        float reds = look.red[q] * (look.red[q] < 0f ? 1f - 0.95f * face : clean);
                         if (reds > 0f && rb < 4f) {
                             // Warmth turns blue into purple, so skies and blue things take little.
                             float blue = rb < -12f ? 1f : (rb < 0f ? rb * (-1f / 12f) : 0f);

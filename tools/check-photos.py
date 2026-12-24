@@ -50,6 +50,19 @@ for name in ("portrait", "shade", "coffee", "cat"):
         fail(f"{name}: does not look like the original")
     if change < 4:
         fail(f"{name}: nothing was done")
+# Her face keeps its shape and its healthy colour.
+if os.path.exists(f"{folder}/portrait-after.jpg"):
+    from skimage.color import rgb2lab
+
+    tones = []
+    for part in ("before", "after"):
+        raw, im = load(f"{folder}/portrait-{part}.jpg")
+        w, h = im.size
+        face = im.crop((int(0.39 * w), int(0.32 * h), int(0.45 * w), int(0.34 * h))).resize((40, 20))
+        tones.append(rgb2lab(np.asarray(face) / 255.0).mean((0, 1)))
+    print("face: light %.0f -> %.0f, red %.1f -> %.1f" % (tones[0][0], tones[1][0], tones[0][1], tones[1][1]))
+    if tones[1][0] > tones[0][0] + 5 or tones[1][0] < tones[0][0] - 5 or tones[1][1] < 0.93 * tones[0][1]:
+        fail("portrait: the face changed too much")
 # The RAW file: turned upright, developed and saved.
 if os.path.exists(f"{folder}/rocket-after.jpg"):
     from skimage import data

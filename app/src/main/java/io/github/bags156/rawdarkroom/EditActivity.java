@@ -29,6 +29,7 @@ import io.github.bags156.rawdarkroom.photo.Retoucher;
 import io.github.bags156.rawdarkroom.photo.Tune;
 import io.github.bags156.rawdarkroom.ui.LookStrip;
 import io.github.bags156.rawdarkroom.ui.PhotoView;
+import io.github.bags156.rawdarkroom.ui.Track;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
 import java.io.IOException;
@@ -79,6 +80,7 @@ public class EditActivity extends Activity {
     private View controls;
     private final TextView[] tabs = new TextView[CONTROLS.length];
     private SeekBar bar;
+    private Track track;
     private TextView amount;
     /** The control that the slider moves now. */
     private int control;
@@ -266,6 +268,8 @@ public class EditActivity extends Activity {
         row.setPadding(pad, 0, pad, 0);
         bar = new SeekBar(this);
         Ui.tint(bar);
+        track = new Track(this);
+        bar.setProgressDrawable(track);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
@@ -334,6 +338,7 @@ public class EditActivity extends Activity {
     /** Gives the slider to one of the controls. */
     private void control(int which) {
         control = which;
+        track.zero(which == STRENGTH ? 0f : 0.5f);
         bar.setMax(which == STRENGTH ? 100 : 200);
         bar.setProgress(which == STRENGTH ? values[which] : values[which] + 100);
         bar.setContentDescription(SPOKEN[which]);

@@ -154,9 +154,7 @@ public final class Ui {
     }
 
     public static void tint(SeekBar s) {
-        s.setProgressTintList(ColorStateList.valueOf(ACCENT));
         s.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        s.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(80, 80, 80)));
     }
 
     /** Clips a view (an image, say) to rounded corners. */

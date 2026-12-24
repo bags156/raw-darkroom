@@ -76,9 +76,9 @@ What happens to a photo (`photo/Retoucher.java`):
 The natural looks keep the shadows readable, so that trees at dusk do not turn into black shapes, and one
 that would hardly show on a photo is made stronger, as long as that does no harm.
 
-Areas follow the edges in the photo, without glows. A look hardly darkens faces, does not wash out the
-sky or turn it purple, and strong colours do not turn neon. Detail and noise are left as the camera
-made them.
+Areas follow the edges in the photo, without glows. A look hardly darkens faces, does not bleach
+them or make them pale, does not wash out the sky or turn it purple, and strong colours do not turn neon.
+Detail and noise are left as the camera made them.
 
 Display P3 photos keep their wide colours, and Ultra HDR photos their brighter highlights.
 
@@ -150,7 +150,7 @@ app/src/main/java/io/github/bags156/rawdarkroom/
   photo/                 the editor: Retoucher, Eye, Library, Look, Taste, and what they need; and
                          Words, which reads what is searched for. Pure Java.
   search/                Finder (searches), Places, When, and Indexer, which gets photos ready
-  ui/                    the photo with zoom, the row of looks, and the app's style
+  ui/                    the photo with zoom, the row of looks, the sliders, and the app's style
 tools/learn/             how the app learned what it knows
 tools/app-test.sh        uses the app on an emulator and checks what it saves
 ```
