@@ -40,8 +40,9 @@ jobs:
       - name: Make test photos
         run: |
           python3 -m venv /tmp/py
-          /tmp/py/bin/pip install --quiet scikit-image pillow
+          /tmp/py/bin/pip install --quiet scikit-image pillow pillow-heif
           /tmp/py/bin/python tools/make-photos.py test-photos
+          /tmp/py/bin/python tools/make-odd-photos.py odd-photos
 
       - name: Use the app on an emulator
         uses: reactivecircus/android-emulator-runner@v2

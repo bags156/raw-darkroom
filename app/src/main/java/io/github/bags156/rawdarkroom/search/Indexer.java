@@ -11,7 +11,6 @@ import android.graphics.Bitmap;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
-import android.util.Size;
 
 import io.github.bags156.rawdarkroom.Media;
 import io.github.bags156.rawdarkroom.auto.Converter;
@@ -37,7 +36,7 @@ public final class Indexer extends JobService {
             Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     private static final int SAVE_EVERY = 300;
     /** Size at which photos are looked at. Android keeps small copies of about this size. */
-    private static final Size SMALL = new Size(384, 384);
+    private static final int SMALL = 384;
 
     private static final Finder FINDER = new Finder();
     private static boolean loaded;
@@ -182,7 +181,7 @@ public final class Indexer extends JobService {
     private static void look(ContentResolver resolver, Finder finder, Media.Item photo) {
         float[] mark = null;
         try {
-            Bitmap b = resolver.loadThumbnail(photo.uri, SMALL, null);
+            Bitmap b = Media.thumbnail(resolver, photo, SMALL);
             if (b.getConfig() != Bitmap.Config.ARGB_8888 || !b.isMutable()) {
                 Bitmap c = b.copy(Bitmap.Config.ARGB_8888, true);
                 b.recycle();

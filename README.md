@@ -76,6 +76,9 @@ What happens to a photo (`photo/Retoucher.java`):
 The natural looks keep the shadows readable, so that trees at dusk do not turn into black shapes, and one
 that would hardly show on a photo is made stronger, as long as that does no harm.
 
+They also stop short of pure white, so that a wall keeps its texture, leave snow and white tables white, and
+keep walls in lamplight from turning pink.
+
 Areas follow the edges in the photo, without glows. A look hardly darkens faces, does not bleach
 them or make them pale, does not wash out the sky or turn it purple, and strong colours do not turn neon.
 Detail and noise are left as the camera made them.

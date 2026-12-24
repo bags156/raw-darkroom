@@ -7,7 +7,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
 
 folder = sys.argv[1]
 bad = 0
@@ -78,6 +78,36 @@ if os.path.exists(f"{folder}/rocket-after.jpg"):
         fail("rocket: the RAW photo stayed dark")
 else:
     fail("rocket: no copy of the RAW photo")
+# All other kinds of files: right way up, whole, and still the same picture.
+if os.path.isdir("odd-photos"):
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    for path in sorted(glob.glob("odd-photos/*")):
+        file = os.path.basename(path)
+        key = "".join(c for c in file.rsplit(".", 1)[0] if c.isascii() and c.isalnum())
+        if key == "broken":
+            continue
+        if not os.path.exists(f"{folder}/odd-{key}-after.jpg"):
+            fail(f"{file}: no copy")
+            continue
+        first = ImageOps.exif_transpose(Image.open(path))
+        if key == "clear":
+            first = Image.alpha_composite(Image.new("RGBA", first.size, "white"), first)
+        first = first.convert("RGB")
+        raw, im = load(f"{folder}/odd-{key}-after.jpg")
+        small = (min(200, first.width), min(200, first.height))
+        x = np.asarray(first.resize(small, Image.BOX).convert("L")).astype(float)
+        y = np.asarray(im.resize(small, Image.BOX).convert("L")).astype(float)
+        if key == "cut":
+            x, y = x[: len(x) // 2], y[: len(y) // 2]
+        same = np.corrcoef(x.ravel(), y.ravel())[0, 1]
+        print(f"{file}: {first.size} -> {im.size}, middle {np.median(x):.0f} -> {np.median(y):.0f}, likeness {same:.3f}")
+        if im.size != first.size or same < 0.9:
+            fail(f"{file}: came out wrong")
+        if key == "clear" and min(im.getpixel((5, 5))) < 245:
+            fail(f"{file}: the empty background is not white")
 for path in sorted(glob.glob(folder + "/*.jpg") + glob.glob(folder + "/*.png")):
     im = Image.open(path)
     im = ImageOps.exif_transpose(im).convert("RGB")

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
@@ -32,6 +33,7 @@ import io.github.bags156.rawdarkroom.ui.PhotoView;
 import io.github.bags156.rawdarkroom.ui.Track;
 import io.github.bags156.rawdarkroom.ui.Ui;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -450,6 +452,7 @@ public class EditActivity extends Activity {
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 show(() -> {
                     strip.clear();
+                    controls.setVisibility(View.INVISIBLE);
                     headline.setText("Could not open this photo");
                     detail.setText(describe(e));
                 });
@@ -486,6 +489,12 @@ public class EditActivity extends Activity {
     private static String describe(Throwable e) {
         if (e instanceof OutOfMemoryError) {
             return "There is not enough memory.";
+        }
+        if (e instanceof FileNotFoundException || e instanceof SecurityException) {
+            return "It is no longer there, or this app is not allowed to see it.";
+        }
+        if (e instanceof ImageDecoder.DecodeException) {
+            return "The file is damaged, or of a kind that Android cannot read.";
         }
         String m = e.getMessage();
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;

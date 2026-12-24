@@ -363,7 +363,7 @@ public class RetoucherTest {
     /** What is seen, with how many photos of such scenes; and the first four looks. */
     private static final String MATCHES = "[Field] 868 Warm Bold Vivid Cinema\n"
             + "[Desert, Sunset] 934 Bold Rich Warm Teal\n"
-            + "[People] 902 Bold Bright Airy Moody\n";
+            + "[People] 902 Bright Bold Rich Moody\n";
 
     /** Meadow, room and portrait. */
     private static final float[][] REFERENCE = {
