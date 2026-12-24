@@ -132,14 +132,34 @@ public final class Media {
             bmp.recycle();
             bmp = paper;
         }
-        return dng[0] || isRaw(resolver, uri, "") ? upright(resolver, uri, bmp) : bmp;
+        return dng[0] || isRaw(resolver, uri, "") ? upright(resolver, uri, bmp, true) : bmp;
+    }
+
+    /**
+     * A photo in small, upright, for the grid and for searching.
+     *
+     * @param size about how long its sides are, in pixels
+     */
+    public static Bitmap thumbnail(ContentResolver resolver, Item photo, int size) throws IOException {
+        Bitmap b;
+        try {
+            b = resolver.loadThumbnail(photo.uri, new Size(size, size), null);
+        } catch (IOException | RuntimeException e) {
+            // Android gives up on photos that were cut short.
+            return decode(resolver, photo.uri, 2 * size);
+        }
+        // It also leaves RAW photos on their side.
+        return isRawName(photo.name) ? upright(resolver, photo.uri, b, false) : b;
     }
 
     /**
      * Turns a RAW photo the way the camera was held. Android does that for other photos, but passes
      * over the note in a DNG file.
+     *
+     * @param over whether to turn what is upside down; for a thumbnail Android may have done that
      */
-    private static Bitmap upright(ContentResolver resolver, Uri uri, Bitmap bmp) throws IOException {
+    private static Bitmap upright(ContentResolver resolver, Uri uri, Bitmap bmp, boolean over)
+            throws IOException {
         int degrees = 0;
         boolean wide = true;
         try (ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r")) {
@@ -166,7 +186,7 @@ public final class Media {
         }
         // Some files bring a finished picture along, which may be upright already.
         boolean asStored = bmp.getWidth() >= bmp.getHeight() == wide;
-        if (degrees == 0 || degrees != 180 && !asStored) {
+        if (degrees == 0 || (degrees == 180 ? !over : !asStored)) {
             return bmp;
         }
         Matrix turn = new Matrix();
@@ -192,8 +212,11 @@ public final class Media {
         } catch (RuntimeException ignored) {
             // The name has to do.
         }
-        return DNG.equals(type)
-                || name.toLowerCase(java.util.Locale.ROOT).endsWith(".dng");
+        return DNG.equals(type) || isRawName(name);
+    }
+
+    private static boolean isRawName(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".dng");
     }
 
     /** One photo of the phone's library. */

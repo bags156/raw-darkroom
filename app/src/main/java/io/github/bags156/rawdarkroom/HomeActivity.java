@@ -16,8 +16,8 @@ import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.util.LruCache;
-import android.util.Size;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -377,12 +377,12 @@ public class HomeActivity extends Activity {
                         super.onMeasure(w, w);
                     }
                 };
-                v.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 v.setBackgroundColor(Ui.CARD);
             }
             Media.Item item = items.get(position);
             v.setContentDescription(item.name);
             v.setTag(item.id);
+            v.setScaleType(ImageView.ScaleType.CENTER_CROP);
             Bitmap b = thumbs.get(item.id);
             v.setImageBitmap(b);
             if (b == null) {
@@ -401,17 +401,26 @@ public class HomeActivity extends Activity {
                 if (!Long.valueOf(item.id).equals(into.getTag())) {
                     return;
                 }
-                Bitmap b;
+                Bitmap b = null;
                 try {
-                    b = resolver.loadThumbnail(item.uri, new Size(size, size), null);
+                    b = Media.thumbnail(resolver, item, size);
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                    return; // The square stays dark.
+                    Log.i("Darkroom", "no thumbnail of " + item.name + ": " + e);
                 }
                 final Bitmap found = b;
                 ui.post(() -> {
-                    thumbs.put(item.id, found);
-                    if (Long.valueOf(item.id).equals(into.getTag())) {
+                    if (found != null) {
+                        thumbs.put(item.id, found);
+                    }
+                    if (!Long.valueOf(item.id).equals(into.getTag())) {
+                        return;
+                    }
+                    if (found != null) {
                         into.setImageBitmap(found);
+                    } else {
+                        // Damaged. A sign says more than an empty square.
+                        into.setScaleType(ImageView.ScaleType.CENTER);
+                        into.setImageResource(R.drawable.ic_damaged);
                     }
                 });
             });

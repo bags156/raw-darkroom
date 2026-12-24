@@ -276,6 +276,9 @@ final class Library {
         int n = lab[0].length;
         double before = 0;
         double after = 0;
+        double thing = 1e-6;
+        double thingBefore = 0;
+        double thingAfter = 0;
         double spread = 0;
         double spreadAfter = 0;
         double colour = 0;
@@ -295,6 +298,11 @@ final class Library {
             shadows[i] = x;
             before += x;
             after += y;
+            // On a white background it is the thing in front that must not get dark.
+            double front = Math.max(0, Math.min(1, (97 - x) / 8));
+            thing += front;
+            thingBefore += front * x;
+            thingAfter += front * y;
             spread += x * x;
             spreadAfter += y * y;
             colour += c;
@@ -311,7 +319,8 @@ final class Library {
         }
         before /= n;
         after /= n;
-        double darker = Math.max(0, Math.min(before, 62) - after);
+        thingBefore /= thing;
+        double darker = Math.max(0, Math.min(thingBefore, 62) - thingAfter / thing);
         double paler = Math.max(0, 1 - left / (colour + 1e-6));
         double flatter = Math.max(0, Math.sqrt(spread / n - before * before)
                 - Math.sqrt(Math.max(0, spreadAfter / n - after * after)));
